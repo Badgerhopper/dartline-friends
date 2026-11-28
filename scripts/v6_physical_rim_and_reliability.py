@@ -415,7 +415,7 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       '      inferenceMs: Math.round(vision.frame?.ms ?? 0),',
       """      inferenceMs: Math.round(vision.frame?.ms ?? 0),
       cameraTrace: [
-        'Scorer v6.4.6 | '+status+' | '+view,
+        'Scorer v6.4.7 | '+status+' | '+view,
         'Camera '+(vision.cameraActive?'on':'off')+' | scoring '+scoring,
         'Context '+(visitContext.current.key?'present':'MISSING')+
           ' | active '+visitContext.current.active+
@@ -465,12 +465,12 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       """      <details className="dartline-hud-slot-hint" style={{display:'block',textAlign:'left',padding:8}}>
         <summary>Camera Diagnostics · {cameraReport?.inferenceMs??0} ms AI</summary>
         <pre style={{whiteSpace:'pre-wrap',textAlign:'left',fontSize:12}}>{[
-          'HUD v6.4.6 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
+          'HUD v6.4.7 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
           cameraReport?'Health received | scoring '+cameraReport.scoring:'No camera health received',
           ...(cameraReport?.cameraTrace?.length?cameraReport.cameraTrace:['No scorer trace received'])
         ].join('\\n')}</pre>
         <button type="button" onClick={()=>void navigator.clipboard?.writeText([
-          'HUD v6.4.6 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
+          'HUD v6.4.7 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
           cameraReport?'Health received | scoring '+cameraReport.scoring:'No camera health received',
           ...(cameraReport?.cameraTrace??['No scorer trace received'])
         ].join('\\n')).catch(()=>{})}>Copy diagnostics</button>
@@ -1153,8 +1153,94 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
           if(hit){
             deferredEstimate.current={key:ctx.key,count:ctx.dartsRecorded,at:now,photo:image,""")
 
+    # Keep normal inference and every removal scan unchanged. On unresolved
+    # scoring visits, occasionally run a second, geometry-preserving shadow
+    # enhanced view. The raw inference photo remains the physical evidence.
+    patch(runtime,
+      "import {readTemporalCamera,type TemporalFrame} from '../lib/temporalDartEvidence';",
+      "import {readTemporalCamera,enhanceDarkDartPixels,type TemporalFrame} from '../lib/temporalDartEvidence';")
+    patch(runtime,
+      '  inferCandidates: () => Promise<BoardTip[] | null>;',
+      '  inferCandidates: (shadowRescue?:boolean) => Promise<BoardTip[] | null>;')
+    patch(runtime,
+      '  async function infer(publishEmpty = true, publishTips = true) {',
+      '  async function infer(publishEmpty = true, publishTips = true, shadowRescue=false) {')
+    patch(runtime,
+      'done: inferFrame(cameraSession, publishEmpty, publishTips)',
+      'done: inferFrame(cameraSession, publishEmpty, publishTips, shadowRescue)')
+    patch(runtime,
+      'async function inferFrame(session: number, publishEmpty: boolean, publishTips: boolean): Promise<BoardTip[]> {',
+      'async function inferFrame(session: number, publishEmpty: boolean, publishTips: boolean, shadowRescue:boolean): Promise<BoardTip[]> {')
+    patch(runtime,
+      """    inferCandidates: () => busy || !camera.active
+      ? Promise.resolve(null) : infer(false, false),""",
+      """    inferCandidates: (shadowRescue=false) => busy || !camera.active
+      ? Promise.resolve(null) : infer(false, false, shadowRescue && !retrieving),""")
+    patch(runtime,
+      '  photoCapturedAt?:number;',
+      '  photoCapturedAt?:number;\n  shadowRescue?:boolean;')
+    patch(runtime,
+      '  let evidenceCanvas:HTMLCanvasElement|null=null;',
+      '  let evidenceCanvas:HTMLCanvasElement|null=null;\n  let shadowCanvas:HTMLCanvasElement|null=null;')
+    patch(runtime,
+      '      let outcome: Awaited<ReturnType<ModelRunner[\'run\']>>;',
+      """      let inferenceSource:HTMLVideoElement|HTMLCanvasElement=video;
+      let enhanced=false;
+      if(shadowRescue && !publishTips && !retrieving){
+        try {
+          const {cropX,cropY,cropSize}=getCenterSquareCrop(video);
+          if(!shadowCanvas)shadowCanvas=document.createElement('canvas');
+          const size=Math.min(cropSize,inputSize());
+          if(shadowCanvas.width!==size||shadowCanvas.height!==size){
+            shadowCanvas.width=size;shadowCanvas.height=size;
+          }
+          const context=shadowCanvas.getContext('2d',{willReadFrequently:true});
+          if(context){
+            context.drawImage(video,cropX,cropY,cropSize,cropSize,0,0,size,size);
+            const pixels=context.getImageData(0,0,size,size);
+            enhanceDarkDartPixels(pixels.data,size,size);
+            context.putImageData(pixels,0,0);
+            inferenceSource=shadowCanvas;enhanced=true;
+          }
+        }catch{ /* A failed rescue is a regular raw candidate scan. */ }
+      }
+      let outcome: Awaited<ReturnType<ModelRunner['run']>>;""")
+    patch(runtime,
+      'outcome = await runner.run(video, inputSize(), { forceCpuPreprocessing });',
+      'outcome = await runner.run(inferenceSource, inputSize(), { forceCpuPreprocessing });')
+    patch(runtime,
+      'outcome = await runner.run(video, inputSize(), { forceCpuPreprocessing: true });',
+      'outcome = await runner.run(inferenceSource, inputSize(), { forceCpuPreprocessing: true });')
+    patch(runtime,
+      '        photoCapturedAt,\n        keypoints,',
+      '        photoCapturedAt,\n        shadowRescue:enhanced,\n        keypoints,')
+    patch(scorer,
+      """      void runtime.inferCandidates().then(result => {
+        // A busy/skipped inference is NOT a completed independent sample.""",
+      """      const shadowRescue=visitContext.current.active &&
+        visitContext.current.dartsRecorded<3 && !takeoutExclusive.current &&
+        visualBoardReturn.current.hasEmptyReference &&
+        recoveryStats.current.completed%3===2;
+      void runtime.inferCandidates(shadowRescue).then(result => {
+        // A busy/skipped inference is NOT a completed independent sample.""")
+    # An enhanced scan cannot supply an empty reference or replace raw
+    # occupied removal evidence. It can only support recognition.
+    patch(scorer,
+      "            if(ctx.dartsRecorded===0&&!visualBoardReturn.current.hasEmptyReference){",
+      "            if(!completed.shadowRescue && ctx.dartsRecorded===0&&!visualBoardReturn.current.hasEmptyReference){")
+    patch(scorer,
+      "            if(ctx.dartsRecorded>0 && completed.result.tips.some",
+      "            if(!completed.shadowRescue && ctx.dartsRecorded>0 && completed.result.tips.some")
+    patch(scorer,
+      '          } else if(ctx.dartsRecorded===0){\n            visualBoardReturn.current.observeLocatedEmpty(null,false,now);',
+      '          } else if(!completed.shadowRescue && ctx.dartsRecorded===0){\n            visualBoardReturn.current.observeLocatedEmpty(null,false,now);')
+    patch(scorer,
+      '      confirmedModelFrame.current=frame;',
+      """      confirmedModelFrame.current=frame;
+      if(frame.shadowRescue)trace('Dark-section contrast rescue scan');""")
+
     (root/'src/client/public/dartline-build.txt').write_text(
-      'dartline-v6.4.6-one-arrival-one-score-RC\n',
+      'dartline-v6.4.7-dark-bed-rescue-RC\n',
       encoding='utf-8')
     print('DartLine v6 DRAFT physical board-only MISS recognition enabled')
 
