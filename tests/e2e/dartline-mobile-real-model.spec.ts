@@ -7,8 +7,10 @@ import {installFakeCamera} from './fakeCamera';
 import {skipOnboarding} from './appHelpers';
 
 const scenes={
-  empty:fileURLToPath(new URL('../media/board-empty.jpg',import.meta.url)),
-  darts:fileURLToPath(new URL('../media/board-three-darts.jpg',import.meta.url)),
+  empty:fileURLToPath(new URL('../media/dartline-sequence-0.jpg',import.meta.url)),
+  one:fileURLToPath(new URL('../media/dartline-sequence-1.jpg',import.meta.url)),
+  two:fileURLToPath(new URL('../media/dartline-sequence-2.jpg',import.meta.url)),
+  three:fileURLToPath(new URL('../media/dartline-sequence-3.jpg',import.meta.url)),
 };
 test.setTimeout(240_000);
 test('same phone: real model, three consecutive three-dart visits, no duplicates, automatic removal',async({browser})=>{
@@ -57,7 +59,13 @@ test('same phone: real model, three consecutive three-dart visits, no duplicates
    const score=hud.locator('.dartline-hud-primary strong');
    for(let round=0;round<3;round++){
      await expect(slots).toHaveText(['—','—','—']);
-     await scene('darts');
+     for(const [index,name] of ['one','two','three'].entries()){
+       await scene(name);
+       await expect.poll(async()=> (await slots.allTextContents()).filter(x=>x!=='—').length,{timeout:12000}).toBe(index+1);
+       const stable=await slots.allTextContents();
+       await page.waitForTimeout(1400);
+       await expect(slots).toHaveText(stable);
+     }
      await expect(hud.locator('.dartline-hud-round-label strong')).toHaveText('Visit: 140',{timeout:20000});
      // A stationary occupied camera must not submit or change the three scores.
      const recorded=await slots.allTextContents();
