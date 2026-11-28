@@ -35,6 +35,48 @@ function median(values:number[]):number {
   values.sort((a,b)=>a-b);
   return values[values.length>>1];
 }
+/**
+ * Local color registration for nearly stationary cameras. A subpixel
+ * translation or exposure shift changes every printed wire, but its color
+ * can still be found within a three-pixel neighborhood. A new flight is
+ * not present in that neighborhood. Use only after substantial raw mismatch,
+ * preserving the original sensitive comparison on genuinely stable frames.
+ * Output is directional: pixels in AFTER absent in BEFORE.
+ */
+export function localColorResidual(before:TemporalFrame,after:TemporalFrame,
+  roi:Uint8Array|null=null,threshold=26,radius=3):{bin:Uint8Array;fraction:number;largest:number} {
+  const w=before.width,h=before.height,n=w*h,a=before.data,b=after.data;
+  const bin=new Uint8Array(n);
+  if(w!==after.width||h!==after.height||a.length!==n*4||b.length!==n*4)
+    return {bin,fraction:1,largest:n};
+  if(roi?.length!==n)roi=null;
+  const rs:number[]=[],gs:number[]=[],bs:number[]=[];
+  for(let i=0;i<n;i+=29){if(roi&&!roi[i])continue;const k=i*4;
+    rs.push(b[k]-a[k]);gs.push(b[k+1]-a[k+1]);bs.push(b[k+2]-a[k+2]);}
+  const ro=median(rs),go=median(gs),bo=median(bs);
+  if(Math.max(Math.abs(ro),Math.abs(go),Math.abs(bo))>45)
+    return {bin:bin.fill(1),fraction:1,largest:n};
+  let changed=0,total=0;
+  for(let i=0;i<n;i++){
+    if(roi&&!roi[i])continue;total++;
+    const k=i*4,r=b[k]-ro,g=b[k+1]-go,bl=b[k+2]-bo;
+    if(Math.max(Math.abs(r-a[k]),Math.abs(g-a[k+1]),Math.abs(bl-a[k+2]))<=threshold)continue;
+    const x=i%w,y=Math.floor(i/w);
+    let found=false;
+    for(let yy=Math.max(0,y-radius);yy<=Math.min(h-1,y+radius)&&!found;yy++)
+      for(let xx=Math.max(0,x-radius);xx<=Math.min(w-1,x+radius);xx++){
+        const j=(yy*w+xx)*4;
+        if(Math.max(Math.abs(r-a[j]),Math.abs(g-a[j+1]),Math.abs(bl-a[j+2]))<=threshold){
+          found=true;break;
+        }
+      }
+    if(!found){bin[i]=1;changed++;}
+  }
+  let largest=0;
+  for(const part of components(bin,w,h))largest=Math.max(largest,part.length);
+  return {bin,fraction:total?changed/total:1,largest};
+}
+
 /** Distinguish new colored flights from similar-luminance board segments,
  * compensate auto-exposure separately in RGB, and reject broad cast shadows.
  */
@@ -83,6 +125,10 @@ function delta(before:TemporalFrame,after:TemporalFrame,roi:Uint8Array|null=null
       }
     }
     bin[i]=1;changed++;
+  }
+  if(changed/n>0.015){
+    const residual=localColorResidual(before,after,roi,Math.max(26,threshold));
+    return {bin:residual.bin,fraction:residual.fraction};
   }
   return {bin,fraction:changed/n};
 }
@@ -250,7 +296,7 @@ export class TemporalDartTracker {
     // board. A coherent moving component, not ten arbitrary pixels, is
     // what should prevent a settled throw from being evaluated.
     const coherentMotion=motion>0.025 || (motion>0.00015 &&
-      components(moving.bin,frame.width,frame.height).some(p=>p.length>=16));
+      components(moving.bin,frame.width,frame.height).some(p=>p.length>=26));
     // Even a narrow new shaft changes much less than 1% of 256px pixels.
     // 1.2% incorrectly marked the actual arrival as a quiet frame.
     this.quiet=coherentMotion?0:this.quiet+1;
