@@ -39,18 +39,17 @@ union=cluster.copy()
 for m in masks: union=cv2.bitwise_or(union,m)
 alpha=cv2.GaussianBlur(union.astype(np.float32)/255,(9,9),0)[...,None]
 base=(full*(1-alpha)+aligned*alpha).astype(np.uint8)
-# All variants have the same camera geometry and a modest margin, as on
-# a phone camera rather than a tightly cropped product photograph.
+# Keep native camera geometry and resolution of the independently labelled
+# upstream photo. Added padding changes inference scale and wire accuracy.
 def save(name,im):
-    side=max(w,h)
-    margin=round(side*.12)
-    im=cv2.copyMakeBorder(im,margin,margin,margin,margin,cv2.BORDER_CONSTANT,value=(35,35,35))
     cv2.imwrite(str(root/f"dartline-sequence-{name}.jpg"),im,[cv2.IMWRITE_JPEG_QUALITY,97])
 save("0",base)
 revealed=np.zeros_like(union)
 for i,m in enumerate(masks,1):
     revealed=cv2.bitwise_or(revealed,m)
-    if i==3: revealed=union
+    if i==3:
+        save(str(i),full)
+        continue
     alpha=cv2.GaussianBlur(revealed.astype(np.float32)/255,(5,5),0)[...,None]
     save(str(i),(full*alpha+base*(1-alpha)).astype(np.uint8))
 print("Sequential public-photo fixtures generated; registration inliers:",int(inliers.sum()))
