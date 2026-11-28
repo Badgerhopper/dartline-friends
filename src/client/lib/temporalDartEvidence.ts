@@ -132,7 +132,7 @@ function delta(before:TemporalFrame,after:TemporalFrame,roi:Uint8Array|null=null
   }
   return {bin,fraction:changed/n,compensated:false};
 }
-function components(mask:Uint8Array,w:number,h:number):number[][] {
+function components(mask:Uint8Array,w:number,h:number,minSize=MIN_COMPONENT):number[][] {
   const seen=new Uint8Array(mask.length),stack:number[]=[],out:number[][]=[];
   for(let index=0;index<mask.length;index++){
     if(!mask[index]||seen[index])continue;
@@ -151,11 +151,11 @@ function components(mask:Uint8Array,w:number,h:number):number[][] {
         }
       }
     }
-    if(pts.length>=MIN_COMPONENT)out.push(pts);
+    if(pts.length>=minSize)out.push(pts);
   }
   return out;
 }
-function fitShape(pts:number[],w:number,h:number,changeFraction:number):TemporalGuess|null {
+function fitShape(pts:number[],w:number,h:number,changeFraction:number,fragmented=false):TemporalGuess|null {
   const n=pts.length;
   if(n<MIN_COMPONENT)return null;
   let cx=0,cy=0;
@@ -172,7 +172,7 @@ function fitShape(pts:number[],w:number,h:number,changeFraction:number):Temporal
   const trace=xx+yy,disc=Math.sqrt(Math.max(0,(xx-yy)**2+4*xy*xy));
   const major=(trace+disc)/2,minor=Math.max(0.25,(trace-disc)/2);
   const elongation=major/minor;
-  if(elongation<3.1)return null;
+  if(elongation<(fragmented?2.8:3.1))return null;
   let near=Infinity,far=-Infinity,minPerp=Infinity,maxPerp=-Infinity;
   const proj:number[]=[],perp:number[]=[];
   for(const p of pts){
@@ -185,7 +185,7 @@ function fitShape(pts:number[],w:number,h:number,changeFraction:number):Temporal
     if(across>maxPerp)maxPerp=across;
   }
   const length=far-near,width=maxPerp-minPerp;
-  if(length<MIN_LENGTH||width>MAX_WIDTH||width>length/2.0)return null;
+  if(length<MIN_LENGTH||width>MAX_WIDTH||width>length*(fragmented?.65:.5))return null;
   const band=Math.max(3,length*0.17);
   let nearCount=0,farCount=0,nearSum=0,farSum=0;
   for(let i=0;i<proj.length;i++){
@@ -342,4 +342,86 @@ export function readTemporalCamera(
     return {width:TEMPORAL_SIZE,height:TEMPORAL_SIZE,
       data:new Uint8Array(ctx.getImageData(0,0,TEMPORAL_SIZE,TEMPORAL_SIZE).data)};
   }catch{return null;}
+}
+
+/**
+ * Persistent directional foreground: the shaft and flight often form TWO
+ * disconnected patches in real photos. Joining nearby fragments before
+ * fitting their common axis recovers those darts without treating a broad
+ * shadow or exposed board behind a removed dart as a new object.
+ * Always compare with the last SERVER-ACKNOWLEDGED scene and independently
+ * with the empty board. The reference is not consumed by a failed guess.
+ */
+export function detectFragmentedArrival(before:TemporalFrame,after:TemporalFrame,
+  empty:TemporalFrame,region:Uint8Array|null,
+  accept?:(x:number,y:number)=>boolean):TemporalGuess|null {
+  if(before.width!==after.width||before.height!==after.height||
+     empty.width!==after.width||empty.height!==after.height||
+     before.data.length!==after.data.length||empty.data.length!==after.data.length)
+    return null;
+  const w=after.width,h=after.height;
+  const added=localColorResidual(before,after,region,26,2);
+  if(added.fraction>.045||added.fraction<.00015)return null;
+  const occupied=before===empty?added:localColorResidual(empty,after,region,26,2);
+  if(occupied.fraction>.085)return null;
+  const mask=added.bin;
+  let n=0;
+  for(let i=0;i<mask.length;i++){if(!occupied.bin[i])mask[i]=0;n+=mask[i];}
+  if(n<32)return null;
+  const parts=components(mask,w,h,5).sort((a,b)=>b.length-a.length).slice(0,16);
+  const centers=parts.map(p=>p.reduce((c,i)=>[c[0]+i%w/p.length,c[1]+Math.floor(i/w)/p.length],[0,0]));
+  let best:TemporalGuess|null=null;
+  const consider=(p:number[])=>{
+    const g=fitShape(p,w,h,added.fraction,true);
+    if(!g||g.area<32||g.length<20||g.confidence<.67||
+       !g.axis||g.axis.ratio<1.35||(accept&&!accept(g.x,g.y)))return;
+    if(!best||g.area*g.confidence>best.area*best.confidence)best=g;
+  };
+  for(let i=0;i<parts.length;i++){
+    if(parts[i].length<12)continue;
+    consider(parts[i]);
+    for(let j=i+1;j<parts.length;j++){
+      if(Math.hypot(centers[i][0]-centers[j][0],centers[i][1]-centers[j][1])>26)continue;
+      consider([...parts[i],...parts[j]]);
+    }
+  }
+  return best?extrapolateOccludedTip(best,before,empty):null;
+}
+
+/** A genuinely new, persistent shaft may back up the model. Require three
+ * different decoded frames, matching endpoint AND direction, across at
+ * least 480 ms. No frame, failed projection, changed visit, or new accepted
+ * photo may inherit old evidence. */
+export class PersistentDartEvidence {
+  private key='';
+  private baseline:TemporalFrame|null=null;
+  private count=-1;
+  private lastId=-1;
+  private lastAt=0;
+  private prior:{guess:TemporalGuess;firstAt:number;sightings:number}|null=null;
+  reset():void {
+    this.key='';this.baseline=null;this.count=-1;this.lastId=-1;
+    this.lastAt=0;this.prior=null;
+  }
+  observe(key:string,count:number,before:TemporalFrame|null,after:TemporalFrame,
+    empty:TemporalFrame|null,region:Uint8Array|null,frameId:number,now:number,
+    accept?:(x:number,y:number)=>boolean):TemporalGuess|null {
+    if(key!==this.key||count!==this.count||before!==this.baseline){
+      this.reset();this.key=key;this.count=count;this.baseline=before;
+    }
+    if(!key||count<0||count>=3||!before||!empty||!Number.isFinite(frameId)||
+       frameId===this.lastId||now-this.lastAt<240)return null;
+    this.lastId=frameId;this.lastAt=now;
+    const g=detectFragmentedArrival(before,after,empty,region,accept);
+    if(!g||!g.axis){this.prior=null;return null;}
+    const p=this.prior;
+    if(!p||!p.guess.axis||now-p.firstAt>2200||
+       Math.hypot((g.x-p.guess.x)*after.width,(g.y-p.guess.y)*after.height)>6||
+       g.axis.x*p.guess.axis.x+g.axis.y*p.guess.axis.y<.75){
+      this.prior={guess:g,firstAt:now,sightings:1};return null;
+    }
+    p.sightings++;
+    p.guess=g;
+    return p.sightings>=3&&now-p.firstAt>=480?g:null;
+  }
 }
