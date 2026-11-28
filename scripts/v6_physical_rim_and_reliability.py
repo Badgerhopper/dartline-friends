@@ -1462,6 +1462,10 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       trace('Candidates: '+current.map(t=>scoreFromBoardCoords(t.x,t.y).label+
         '@'+t.confidence.toFixed(2)+(acknowledgedTips.current.some(k=>
         Math.hypot(k.x-t.x,k.y-t.y)<14500)?' old':' new')).join(', '));""")
+    # Keep the visible release identifier synchronized with the build.
+    for target in (scorer,hud):
+        source=target.read_text(encoding='utf-8')
+        target.write_text(source.replace('v6.4.9','v6.4.10'),encoding='utf-8')
     (root/'src/client/public/dartline-build.txt').write_text(
       'dartline-v6.4.10-independent-contrast-RC\n',
       encoding='utf-8')
