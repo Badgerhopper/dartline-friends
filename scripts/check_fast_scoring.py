@@ -277,6 +277,8 @@ def verify(root: Path) -> None:
             and 'new IdleTipRecovery(250,350,.30)' in scorer
             and 'new RapidVisualRecovery(275,450)' in scorer
             and 'persistentArrival.current.observe(ctx.key,ctx.dartsRecorded,' in scorer
+            and 'shaftCalibration.current.learn(example.shape,example.tip)' in scorer
+            and 'shaftCalibration.current.orient(g)' in scorer
             and 'local||verifiedEstimate' in scorer
             and 'Math.min(vision.settings.tipThreshold,.30)' in scorer
             and 'frame===confirmedModelFrame.current' in scorer
