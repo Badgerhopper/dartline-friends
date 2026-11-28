@@ -415,7 +415,7 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       '      inferenceMs: Math.round(vision.frame?.ms ?? 0),',
       """      inferenceMs: Math.round(vision.frame?.ms ?? 0),
       cameraTrace: [
-        'Scorer v6.4.5 | '+status+' | '+view,
+        'Scorer v6.4.6 | '+status+' | '+view,
         'Camera '+(vision.cameraActive?'on':'off')+' | scoring '+scoring,
         'Context '+(visitContext.current.key?'present':'MISSING')+
           ' | active '+visitContext.current.active+
@@ -465,12 +465,12 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       """      <details className="dartline-hud-slot-hint" style={{display:'block',textAlign:'left',padding:8}}>
         <summary>Camera Diagnostics · {cameraReport?.inferenceMs??0} ms AI</summary>
         <pre style={{whiteSpace:'pre-wrap',textAlign:'left',fontSize:12}}>{[
-          'HUD v6.4.5 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
+          'HUD v6.4.6 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
           cameraReport?'Health received | scoring '+cameraReport.scoring:'No camera health received',
           ...(cameraReport?.cameraTrace?.length?cameraReport.cameraTrace:['No scorer trace received'])
         ].join('\\n')}</pre>
         <button type="button" onClick={()=>void navigator.clipboard?.writeText([
-          'HUD v6.4.5 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
+          'HUD v6.4.6 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
           cameraReport?'Health received | scoring '+cameraReport.scoring:'No camera health received',
           ...(cameraReport?.cameraTrace??['No scorer trace received'])
         ].join('\\n')).catch(()=>{})}>Copy diagnostics</button>
@@ -1042,8 +1042,78 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
         tips=tips.map(t=>({...t,visitGuard:{visitKey:ctx.key,expectedCount:ctx.dartsRecorded}}));
       }""")
 
+    # Same-phone scoring must consume a single witnessed physical impact.
+    # A new model interpretation of that impact cannot fill another slot.
+    patch(scorer,
+      'ScoringSceneGate, localTipArrival, RAPID_RECOVERY_POLL_MS,',
+      'ScoringSceneGate, DartArrivalPermit, localTipArrival, RAPID_RECOVERY_POLL_MS,')
+    patch(scorer,
+      '  const sceneGate=useRef(new ScoringSceneGate());',
+      '  const sceneGate=useRef(new ScoringSceneGate());\n  const arrivalPermit=useRef(new DartArrivalPermit());')
+    patch(scorer,
+      '        sceneGate.current.reset();\n        sceneGate.current.setRegion(null);',
+      '        sceneGate.current.reset();\n        arrivalPermit.current.reset();\n        sceneGate.current.setRegion(null);')
+    patch(scorer,
+      '      const acknowledgedPhoto=sceneGate.current.acknowledge(msg.key,msg.dartsRecorded);',
+      '      arrivalPermit.current.acknowledge(msg.key,msg.dartsRecorded);\n      const acknowledgedPhoto=sceneGate.current.acknowledge(msg.key,msg.dartsRecorded);')
+    patch(scorer,
+      '      const decodedFrameId=freshVideoFrames.current.sample(video,now);',
+      """      const decodedFrameId=freshVideoFrames.current.sample(video,now);
+      if(decodedFrameId!==null && ctx.active && ctx.dartsRecorded<3 && !takeoutExclusive.current)
+        arrivalPermit.current.observe(ctx.key,ctx.dartsRecorded,image,decodedFrameId,now,
+          visualBoardReturn.current.regionMask);""")
+    patch(scorer,
+      '        if(confirmed && !sceneGate.current.hasPendingReport(now)){',
+      """        if(confirmed && !sceneGate.current.hasPendingReport(now) &&
+           arrivalPermit.current.available(ctx.key,ctx.dartsRecorded,now) &&
+           arrivalPermit.current.age(now)>=1200 && !arrivalPermit.current.pending){""")
+    patch(scorer,
+      """      const verifiedEstimate=estimated && deferredEstimate.current?.key===ctx.key &&
+        deferredEstimate.current.count===ctx.dartsRecorded &&
+        tips.length===1 && tips[0]===deferredEstimate.current.tip;
+      if(!photo || !sceneGate.current.allow(ctx.key,ctx.dartsRecorded,tips,photo,Date.now(),
+        local||verifiedEstimate)){""",
+      """      const verifiedEstimate=estimated && deferredEstimate.current?.key===ctx.key &&
+        deferredEstimate.current.count===ctx.dartsRecorded &&
+        tips.length===1 && tips[0]===deferredEstimate.current.tip;
+      const when=Date.now();
+      if(!arrivalPermit.current.available(ctx.key,ctx.dartsRecorded,when)){
+        trace('Score suppressed: no new physical impact');return;
+      }
+      // Keep the strongest genuinely new confirmed model point, never
+      // publish a batch of possible interpretations of a single impact.
+      const chosen=arrivalPermit.current.choose(tips,acknowledgedTips.current);
+      if(!chosen || (estimated && !verifiedEstimate) ||
+         (!estimated && chosen.confidence<.50 && !local))return;
+      tips=[chosen];
+      if(!photo || !sceneGate.current.allow(ctx.key,ctx.dartsRecorded,tips,photo,when,true) ||
+         !arrivalPermit.current.reserve(ctx.key,ctx.dartsRecorded,when,chosen)){""")
+    patch(scorer,
+      'tips=tips.map(t=>({...t,visitGuard:{visitKey:ctx.key,expectedCount:ctx.dartsRecorded}}));',
+      'tips=tips.map(t=>({...t,visitGuard:{visitKey:ctx.key,expectedCount:ctx.dartsRecorded,singleArrival:true}}));')
+    # Single-camera ordinary recognition uses the same atomic one-slot
+    # transaction as a recovered tip, without marking a normal score EST.
+    patch(types,
+      '  visitGuard?: {visitKey:string;expectedCount:number};',
+      '  visitGuard?: {visitKey:string;expectedCount:number;singleArrival?:boolean};')
+    patch(session,
+      'addEstimatedTip(deviceId:string,tip:BoardTip,key:string,expectedCount:number):boolean {',
+      'addEstimatedTip(deviceId:string,tip:BoardTip,key:string,expectedCount:number,estimated=true):boolean {')
+    patch(session,
+      '       tip.confidence<.67||tip.confidence>1||',
+      '       tip.confidence<(estimated?.67:.30)||tip.confidence>1||')
+    patch(session,
+      'winningConfidence:tip.confidence,estimated:true},',
+      'winningConfidence:tip.confidence,estimated},')
+    patch(devices,
+      '    session.addGuardedTips(client.deviceId,tips,g.visitKey,g.expectedCount);',
+      """    if(g.singleArrival===true){
+      if(tips.length!==1)return;
+      session.addEstimatedTip(client.deviceId,tips[0],g.visitKey,g.expectedCount,false);
+    }else session.addGuardedTips(client.deviceId,tips,g.visitKey,g.expectedCount);""")
+
     (root/'src/client/public/dartline-build.txt').write_text(
-      'dartline-v6.4.5-persistent-physical-recovery-RC\n',
+      'dartline-v6.4.6-one-arrival-one-score-RC\n',
       encoding='utf-8')
     print('DartLine v6 DRAFT physical board-only MISS recognition enabled')
 
