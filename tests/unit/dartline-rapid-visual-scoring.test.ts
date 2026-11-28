@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {boardImageChangedFraction,sameTipSet,VisualScoringDeduper,
-  RapidVisualRecovery,ScoringSceneGate,localTipArrival,VISUAL_DUPLICATE_RETRY_MS} from '../../src/client/lib/rapidVisualScoring';
+  RapidVisualRecovery,ScoringSceneGate,DartArrivalPermit,localTipArrival,VISUAL_DUPLICATE_RETRY_MS} from '../../src/client/lib/rapidVisualScoring';
 import {IdleTipRecovery, IDLE_RECOVERY_MIN_SEPARATION_MS} from '../../src/client/lib/idleTipRecovery';
 import type {TemporalFrame} from '../../src/client/lib/temporalDartEvidence';
 import type {BoardTip} from '../../src/shared/vision/types';
@@ -247,4 +247,52 @@ it('admits a weak neural tip only with independent local foreground proof',()=>{
  expect(model.observe([t],1000)).toEqual([]);
  expect(model.observe([t],1400)).toEqual([]);
  expect(model.observe([t],1800)).toHaveLength(1);
+});
+
+describe('one physical impact, one acknowledged score',()=>{
+ const roi=new Uint8Array(W*W).fill(1);
+ function settle(g:DartArrivalPermit,key:string,count:number,photo:TemporalFrame,start:number,id:number) {
+   for(let i=0;i<7;i++)g.observe(key,count,photo,id+i,start+i*100,roi);
+ }
+ it('never creates a miss and another score from a stationary single throw, even with contradictory predictions',()=>{
+   const g=new DartArrivalPermit(),empty=board(),one=board();shaft(one,70,90);
+   settle(g,'v',0,empty,1000,1);
+   settle(g,'v',0,one,1700,8);
+   expect(g.available('v',0,2300)).toBe(true);
+   const correct=tip(430000),phantom=tip(910000),other=tip(500000);
+   const selected=g.choose([{...phantom,confidence:.6},correct,{...other,confidence:.7}],[]);
+   expect(selected).toEqual(correct);
+   expect(g.reserve('v',0,2300,correct)).toBe(true);
+   expect(g.reserve('v',0,2301,phantom)).toBe(false);
+   g.acknowledge('v',1);
+   settle(g,'v',1,one,2400,15);
+   settle(g,'v',1,one,3100,22);
+   expect(g.available('v',1,3700)).toBe(false);
+   expect(g.reserve('v',1,3700,other)).toBe(false);
+ });
+ it('permits three different arrivals and disarms after each acknowledgement',()=>{
+   const g=new DartArrivalPermit(),a=board(),b=board(),c=board(),empty=board();
+   shaft(a,70,90);shaft(b,70,90);shaft(b,70,100);
+   shaft(c,70,90);shaft(c,70,100);shaft(c,140,160);
+   settle(g,'v',0,empty,1000,1);
+   for(const [n,frame] of [a,b,c].entries()){
+     const start=2000+n*1800;
+     settle(g,'v',n,frame,start,20+n*10);
+     expect(g.available('v',n,start+600)).toBe(true);
+     expect(g.reserve('v',n,start+600,tip(500000+n*20000))).toBe(true);
+     g.acknowledge('v',n+1);
+     expect(g.available('v',n+1,start+700)).toBe(false);
+   }
+ });
+ it('cannot create a permit from a large hand movement, same decoded frame, or a different visit',()=>{
+   const g=new DartArrivalPermit(),empty=board(),hand=board();
+   for(let y=40;y<170;y++)for(let x=40;x<170;x++){
+     const k=4*(y*W+x);hand.data[k]=250;hand.data[k+1]=170;hand.data[k+2]=80;
+   }
+   settle(g,'v',0,empty,1000,1);
+   settle(g,'v',0,hand,1700,8);
+   expect(g.available('v',0,2300)).toBe(false);
+   g.acknowledge('new',0);
+   expect(g.available('new',0,2500)).toBe(false);
+ });
 });
