@@ -47,7 +47,7 @@ def verify(root: Path) -> None:
             in (root/'src/shared/vision/homography.ts').read_text(encoding='utf-8')
         ),
         'Independent scoring never publishes unconfirmed inference': (
-            'inferCandidates: () => busy || !camera.active' in runtime
+            'inferCandidates: (shadowRescue=false) => busy || !camera.active' in runtime
             and 'if (publishTips && (tips.length > 0 || publishEmpty)) onTips(tips);' in runtime
             and 'if (result && publishTips)' in runtime
         ),
@@ -259,8 +259,8 @@ def verify(root: Path) -> None:
               (root/'src/client/lib/physicalBoardImpact.ts').read_text(encoding='utf-8')
         ),
         'Release marker and visible version match': (
-            marker == 'dartline-v6.4.6-one-arrival-one-score-RC'
-            and 'DARTLINE v6.4.6 RC · NOT RELEASED' in hud
+            marker == 'dartline-v6.4.7-dark-bed-rescue-RC'
+            and 'DARTLINE v6.4.7 RC · NOT RELEASED' in hud
             and '<summary>Camera Diagnostics' in hud
             and 'No scorer trace received' in hud
             and 'Context ' in scorer
@@ -290,6 +290,10 @@ def verify(root: Path) -> None:
             and 'fastBoardClear.current.invalidatePhotoClear()' in scorer
             and 'capturedAt<Math.max(visitBoundaryAt.current,dartCountBoundaryAt.current)' in scorer
             and 'photoCapturedAt' in runtime
+            and 'enhanceDarkDartPixels(pixels.data,size,size)' in runtime
+            and 'runtime.inferCandidates(shadowRescue)' in scorer
+            and '!completed.shadowRescue && ctx.dartsRecorded===0' in scorer
+            and 'shadowRescue && !retrieving' in runtime
             and 'visualBoardReturn.current.noteAcceptedOccupied(' in scorer
             and '!visitContext.current.active && !visualScoringDeduper.current.shouldForward(' in scorer
             and 'fastBoardClear.current.arm(true,retrievalNow,true)' in scorer
