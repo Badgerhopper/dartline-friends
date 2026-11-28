@@ -337,7 +337,7 @@ export class DartArrivalPermit {
     const before=this.earlier??this.previous;
     this.earlier=this.previous;this.previous=frame;
     if(!before)return;
-    if(this.permitAt&&now-this.permitAt>20000){
+    if(this.permitAt&&now-this.permitAt>(this.persistent?20000:4500)){
       this.permitAt=0;this.claimed=null;this.before=null;this.persistent=false;
       this.eventPhoto=null;this.queued=[];this.queuedHead=false;
     }
@@ -408,13 +408,13 @@ export class DartArrivalPermit {
   }
   available(key:string,count:number,now:number):boolean {
     return key===this.key&&count===this.count&&this.permitAt>0&&
-      now-this.permitAt<=20000&&now>=this.blockedUntil&&!this.began;
+      now-this.permitAt<=(this.persistent?20000:4500)&&now>=this.blockedUntil&&!this.began;
   }
   age(now:number):number {return this.permitAt?now-this.permitAt:0;}
   get beforePhoto():TemporalFrame|null{return this.before;}
   get impactPhoto():TemporalFrame|null{return this.eventPhoto;}
   get bufferedCount():number{return this.queued.length+(this.permitAt?1:0);}
-  get needsEventSupport():boolean{return this.queuedHead||this.queued.length>0;}
+  get needsEventSupport():boolean{return this.queuedHead||this.queued.length>0||Boolean(this.permitAt&&this.sampleAt-this.permitAt>4500);}
   get pending():boolean{return this.claimed!==null;}
   get hasPersistentForeground():boolean{return this.persistent;}
   /** Match existing tips one-to-one before selecting a single new score.
