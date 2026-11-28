@@ -259,8 +259,8 @@ def verify(root: Path) -> None:
               (root/'src/client/lib/physicalBoardImpact.ts').read_text(encoding='utf-8')
         ),
         'Release marker and visible version match': (
-            marker == 'dartline-v6.4.3-confirmed-model-RC'
-            and 'DARTLINE v6.4.3 RC · NOT RELEASED' in hud
+            marker == 'dartline-v6.4.4-fast-local-confirmation-RC'
+            and 'DARTLINE v6.4.4 RC · NOT RELEASED' in hud
             and '<summary>Camera Diagnostics' in hud
             and 'No scorer trace received' in hud
             and 'Context ' in scorer
@@ -273,6 +273,9 @@ def verify(root: Path) -> None:
             and 'sceneGate.current.allow(' in scorer
             and 'sceneGate.current.acknowledge(' in scorer
             and 'confirmedModel.current.retryConfirmed(' in scorer
+            and 'localTipArrival(sceneGate.current.acceptedPhoto' in scorer
+            and 'new IdleTipRecovery(250,350)' in scorer
+            and 'new RapidVisualRecovery(275,450)' in scorer
             and 'frame===confirmedModelFrame.current' in scorer
             and 'const retrieving=msg.active && msg.dartsRecorded===3 && requestedTakeout.current' in scorer
             and 'fastBoardClear.current.invalidatePhotoClear()' in scorer
