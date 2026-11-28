@@ -237,6 +237,16 @@ export class ScoringSceneGate {
  * than a whole-board motion threshold requires. Verify its LOCAL foreground
  * against the last acknowledged photo, then allow the independently
  * confirmed model to report it. Never use this for guesses or old tips. */
+// The scorer can evaluate several tips against the exact same decoded
+// photo pair. Cache only immutable scoring evidence, never takeout masks.
+let scoringResidualCache:{before:TemporalFrame;after:TemporalFrame;result:ReturnType<typeof localColorResidual>}|null=null;
+function scoringResidual(before:TemporalFrame,after:TemporalFrame){
+  if(scoringResidualCache?.before===before&&scoringResidualCache.after===after)
+    return scoringResidualCache.result;
+  const result=localColorResidual(before,after,null,24,1,true);
+  scoringResidualCache={before,after,result};
+  return result;
+}
 export function localTipArrival(before:TemporalFrame|null,after:TemporalFrame|null,
   tips:readonly BoardTip[],known:readonly {x:number;y:number}[],
   project:(tip:BoardTip)=>readonly number[]|null,minimumConfidence=.55):boolean {
@@ -246,7 +256,7 @@ export function localTipArrival(before:TemporalFrame|null,after:TemporalFrame|nu
   const fresh=tips.filter(t=>!t.estimate&&t.confidence>=minimumConfidence&&
     known.every(k=>Math.hypot(k.x-t.x,k.y-t.y)>30000));
   if(!fresh.length)return false;
-  const residual=localColorResidual(before,after,null,24,1,true);
+  const residual=scoringResidual(before,after);
   if(residual.fraction>.06)return false;
   return fresh.some(t=>{
     const p=project(t);
@@ -482,7 +492,7 @@ export class DartArrivalPermit {
 export function arrivalTipSupport(before:TemporalFrame|null,photo:TemporalFrame|null,
   project:(tip:BoardTip)=>readonly number[]|null):(tip:BoardTip)=>number {
   if(!before||!photo||before.width!==photo.width||before.height!==photo.height)return ()=>0;
-  const d=localColorResidual(before,photo,null,24,1,true),w=photo.width,h=photo.height;
+  const d=scoringResidual(before,photo),w=photo.width,h=photo.height;
   if(d.fraction>.06)return ()=>0;
   return tip=>{
     const p=project(tip);
