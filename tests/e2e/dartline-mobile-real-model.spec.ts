@@ -6,14 +6,21 @@ import {fileURLToPath} from 'node:url';
 import {installFakeCamera} from './fakeCamera';
 import {skipOnboarding} from './appHelpers';
 
-const scenes={
+const normalScenes={
   empty:fileURLToPath(new URL('../media/dartline-sequence-0.jpg',import.meta.url)),
   one:fileURLToPath(new URL('../media/dartline-sequence-1.jpg',import.meta.url)),
   two:fileURLToPath(new URL('../media/dartline-sequence-2.jpg',import.meta.url)),
   three:fileURLToPath(new URL('../media/dartline-sequence-3.jpg',import.meta.url)),
 };
 test.setTimeout(240_000);
-test('same phone: real model, three consecutive three-dart visits, no duplicates, automatic removal',async({browser})=>{
+for(const mode of ['normal','dark'] as const){
+ const scenes=mode==='normal'?normalScenes:{
+  empty:fileURLToPath(new URL('../media/dartline-dark-0.jpg',import.meta.url)),
+  one:fileURLToPath(new URL('../media/dartline-dark-1.jpg',import.meta.url)),
+  two:fileURLToPath(new URL('../media/dartline-dark-2.jpg',import.meta.url)),
+  three:fileURLToPath(new URL('../media/dartline-dark-3.jpg',import.meta.url)),
+ };
+ test('same phone: '+mode+' photographs, sequential throws and automatic removal',async({browser})=>{
  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,permissions:['camera']});
  const page=await context.newPage();
  page.setDefaultTimeout(20000);
@@ -57,7 +64,7 @@ test('same phone: real model, three consecutive three-dart visits, no duplicates
    },name);
    const slots=hud.locator('.dartline-hud-dart strong');
    const score=hud.locator('.dartline-hud-primary strong');
-   for(let round=0;round<3;round++){
+   for(let round=0;round<(mode==='normal'?3:2);round++){
      await expect(slots).toHaveText(['—','—','—']);
      for(const [index,name] of ['one','two','three'].entries()){
        await scene(name);
@@ -69,14 +76,14 @@ test('same phone: real model, three consecutive three-dart visits, no duplicates
      await expect(hud.locator('.dartline-hud-round-label strong')).toHaveText('Visit: 140',{timeout:20000});
      // A stationary occupied camera must not submit or change the three scores.
      const recorded=await slots.allTextContents();
-     expect(recorded.every(x=>x!=='—')).toBe(true);
+     expect(recorded).toEqual(['S20','T20','T20']);
      await page.waitForTimeout(1800);
      await expect(slots).toHaveText(recorded);
      await scene('empty');
      await expect(slots).toHaveText(['—','—','—'],{timeout:12000});
      await expect(score).toHaveText(String(701-140*(round+1)));
      await expect(diagnostics).toContainText('empty reference true');
-     console.log('REAL_MODEL_MOBILE_VISIT_PASSED',round+1,recorded.join(','));
+     console.log('REAL_MODEL_MOBILE_VISIT_PASSED',mode,round+1,recorded.join(','));
    }
    expect(errors).toEqual([]);
  }catch(e){
@@ -87,3 +94,5 @@ test('same phone: real model, three consecutive three-dart visits, no duplicates
    throw e;
  }finally{await context.close().catch(()=>{});}
 });
+
+}
