@@ -326,3 +326,19 @@ it('assigns close existing identities before selecting a new dart',()=>{
  // A globally optimal assignment retains both before choosing c.
  expect(gate.choose([tip(507000),tip(488000),c],[a,b])).toEqual(c);
 });
+
+it('scores one low-contrast dark arrival, never another score from the same unchanged shaft',()=>{
+ const gate=new DartArrivalPermit(),empty=board(35),full=board(35),roi=new Uint8Array(W*W).fill(1);
+ for(let y=88;y<=92;y++)for(let x=70;x<125;x++){
+   const k=(y*W+x)*4;full.data[k]=full.data[k+1]=full.data[k+2]=53;
+ }
+ for(let i=0;i<7;i++)gate.observe('dark',0,empty,i+1,1000+i*100,roi);
+ for(let i=0;i<7;i++)gate.observe('dark',0,full,i+8,1700+i*100,roi);
+ expect(gate.available('dark',0,2300)).toBe(true);
+ expect(gate.reserve('dark',0,2300,tip(500000))).toBe(true);
+ gate.acknowledge('dark',1);
+ for(let i=0;i<12;i++)gate.observe('dark',1,full,i+15,2400+i*100,roi);
+ expect(gate.available('dark',1,3500)).toBe(false);
+ expect(localTipArrival(empty,full,[tip(500000)],[],()=>[.29,.35])).toBe(true);
+ expect(localTipArrival(full,full,[tip(600000)],[],()=>[.29,.35])).toBe(false);
+});
