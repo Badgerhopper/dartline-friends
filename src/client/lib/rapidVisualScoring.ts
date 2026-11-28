@@ -298,43 +298,52 @@ export class DartArrivalPermit {
   private peak=0;
   private blockedUntil=0;
   private permitAt=0;
-  private reserved=false;
+  private before:TemporalFrame|null=null;
+  private claimed:BoardTip|null=null;
   reset():void {
     this.key='';this.count=0;this.previous=null;this.earlier=null;
     this.frameId=-1;this.sampleAt=0;this.lastChange=0;this.began=0;
-    this.peak=0;this.blockedUntil=0;this.permitAt=0;this.reserved=false;
+    this.peak=0;this.blockedUntil=0;this.permitAt=0;this.before=null;this.claimed=null;
   }
   acknowledge(key:string,count:number):void {
     if(key!==this.key||count<this.count){this.reset();this.key=key;this.count=count;return;}
     if(count>this.count){
-      this.permitAt=0;this.reserved=false;this.began=0;this.peak=0;
-      this.count=count;
+      this.permitAt=0;this.claimed=null;this.began=0;this.peak=0;this.before=null;
+      this.count=count;this.blockedUntil=Math.max(this.blockedUntil,this.sampleAt+300);
     }
   }
   observe(key:string,count:number,frame:TemporalFrame,id:number,now:number,region:Uint8Array|null):void {
     this.acknowledge(key,count);
     if(!key||count>=3||!region||!Number.isFinite(id)||id===this.frameId||
-      now-this.sampleAt<90)return;
+      now-this.sampleAt<80)return;
     this.frameId=id;this.sampleAt=now;
     const before=this.earlier??this.previous;
     this.earlier=this.previous;this.previous=frame;
     if(!before)return;
+    if(this.permitAt&&now-this.permitAt>4500){
+      this.permitAt=0;this.claimed=null;this.before=null;
+    }
     const change=localColorResidual(before,frame,region,26,2);
-    // Hands, camera bumps and long retrieval bursts cannot become arrivals.
     if(change.fraction>.022||change.largest>280){
       this.began=0;this.peak=0;this.blockedUntil=now+700;
-      if(!this.reserved)this.permitAt=0;
+      if(!this.claimed){this.permitAt=0;this.before=null;}
       return;
     }
     if(now<this.blockedUntil)return;
-    if(change.largest>=30){
-      if(!this.began)this.began=now;
+    if(change.largest>=26){
+      if(!this.began){this.began=now;if(!this.permitAt)this.before=before;}
       this.lastChange=now;this.peak=Math.max(this.peak,change.largest);
-      if(now-this.began>750){this.began=0;this.peak=0;this.blockedUntil=now+700;}
+      if(now-this.began>750){
+        this.began=0;this.peak=0;this.blockedUntil=now+700;
+        if(!this.permitAt)this.before=null;
+      }
       return;
     }
     if(this.began&&now-this.lastChange>=280){
-      if(!this.permitAt&&!this.reserved&&this.peak>=30)this.permitAt=now;
+      if(!this.permitAt&&!this.claimed&&this.peak>=26&&this.before){
+        const lasting=localColorResidual(this.before,frame,region,26,2);
+        if(lasting.largest>=24&&lasting.fraction<.06)this.permitAt=now;
+      }
       this.began=0;this.peak=0;
     }
   }
@@ -342,10 +351,32 @@ export class DartArrivalPermit {
     return key===this.key&&count===this.count&&this.permitAt>0&&
       now-this.permitAt<=4500&&now>=this.blockedUntil&&!this.began;
   }
-  reserve(key:string,count:number,now:number):boolean {
-    if(!this.available(key,count,now))return false;
-    this.reserved=true;return true;
+  age(now:number):number {return this.permitAt?now-this.permitAt:0;}
+  get beforePhoto():TemporalFrame|null{return this.before;}
+  get pending():boolean{return this.claimed!==null;}
+  /** Match existing tips one-to-one before selecting a single new score.
+   * Never promote the remaining candidates from this event on a later scan. */
+  choose(tips:readonly BoardTip[],known:readonly {x:number;y:number}[]):BoardTip|null {
+    if(this.claimed){
+      return tips.find(t=>Boolean(t.estimate)===Boolean(this.claimed!.estimate)&&
+        Math.hypot(t.x-this.claimed!.x,t.y-this.claimed!.y)<14500)??null;
+    }
+    const unmatched=tips.slice();
+    for(const k of known){
+      let index=-1,distance=14500;
+      for(let j=0;j<unmatched.length;j++){
+        if(unmatched[j].estimate)continue;
+        const d=Math.hypot(k.x-unmatched[j].x,k.y-unmatched[j].y);
+        if(d<distance){distance=d;index=j;}
+      }
+      if(index>=0)unmatched.splice(index,1);
+    }
+    return unmatched.sort((a,b)=>b.confidence-a.confidence)[0]??null;
   }
-  // Do not create another permit by rescanning the same scene.
-  get pending():boolean{return this.reserved;}
+  reserve(key:string,count:number,now:number,tip:BoardTip):boolean {
+    if(!this.available(key,count,now))return false;
+    if(this.claimed)return Boolean(tip.estimate)===Boolean(this.claimed.estimate)&&
+      Math.hypot(tip.x-this.claimed.x,tip.y-this.claimed.y)<14500;
+    this.claimed={...tip};return true;
+  }
 }
