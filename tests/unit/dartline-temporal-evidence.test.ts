@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {detectTemporalDart,detectFragmentedArrival,PersistentDartEvidence,localColorResidual,TemporalDartTracker,extrapolateOccludedTip,type TemporalFrame,type TemporalGuess} from '../../src/client/lib/temporalDartEvidence';
+import {detectTemporalDart,detectFragmentedArrival,PersistentDartEvidence,ShaftDirectionCalibration,localColorResidual,TemporalDartTracker,extrapolateOccludedTip,type TemporalFrame,type TemporalGuess} from '../../src/client/lib/temporalDartEvidence';
 const W=256,H=256;
 function blank(value=90):TemporalFrame {
   const data=new Uint8Array(W*H*4);
@@ -217,4 +217,19 @@ describe('persistent physical arrivals when the neural model cannot see a tip',(
    expect(gate.observe('v',0,empty,hand,empty,null,4,2300)).toBeNull();
    expect(gate.observe('v',0,empty,full,null,null,5,2700)).toBeNull();
  });
+});
+
+it('learns endpoint polarity from a nearby confirmed model tip, not from an unrelated region',()=>{
+ const calibration=new ShaftDirectionCalibration();
+ const raw:TemporalGuess={x:.6,y:.35,confidence:.82,length:32,area:100,
+   changeFraction:.003,obscured:false,axis:{x:1,y:0,ratio:2}};
+ // The physical residual is wider at the actual tip than at the flight.
+ // An acknowledged model hit identifies its opposite end.
+ expect(calibration.learn(raw,[.475,.35])).toBe(true);
+ const corrected=calibration.orient(raw);
+ expect(corrected.x).toBeCloseTo(.475,3);
+ expect(corrected.axis!.x).toBe(-1);
+ expect(calibration.orient({...raw,y:.85}).axis!.x).toBe(1);
+ calibration.reset();
+ expect(calibration.orient(raw).axis!.x).toBe(1);
 });
