@@ -259,8 +259,8 @@ def verify(root: Path) -> None:
               (root/'src/client/lib/physicalBoardImpact.ts').read_text(encoding='utf-8')
         ),
         'Release marker and visible version match': (
-            marker == 'dartline-v6.4.7-dark-bed-rescue-RC'
-            and 'DARTLINE v6.4.7 RC · NOT RELEASED' in hud
+            marker == 'dartline-v6.4.8-buffered-arrivals-RC'
+            and 'DARTLINE v6.4.8 RC · NOT RELEASED' in hud
             and '<summary>Camera Diagnostics' in hud
             and 'No scorer trace received' in hud
             and 'Context ' in scorer
@@ -273,7 +273,7 @@ def verify(root: Path) -> None:
             and 'sceneGate.current.allow(' in scorer
             and 'sceneGate.current.acknowledge(' in scorer
             and 'confirmedModel.current.retryConfirmed(' in scorer
-            and 'localTipArrival(sceneGate.current.acceptedPhoto' in scorer
+            and 'localTipArrival(arrivalPermit.current.beforePhoto??sceneGate.current.acceptedPhoto' in scorer
             and 'new IdleTipRecovery(250,350,.30)' in scorer
             and 'new RapidVisualRecovery(275,450)' in scorer
             and 'persistentArrival.current.observe(ctx.key,ctx.dartsRecorded,' in scorer
@@ -284,6 +284,9 @@ def verify(root: Path) -> None:
             and 'tips=[chosen]' in scorer
             and 'singleArrival:true' in scorer
             and 'arrivalPermit.current.recoverLocatedArrival(' in scorer
+            and 'arrivalPermit.current.impactPhoto??photo' in scorer
+            and 'arrivalPermit.current.bufferedCount' in scorer
+            and 'frame.shadowRescue && !current.length' in scorer
             and 'Math.min(vision.settings.tipThreshold,.30)' in scorer
             and 'frame===confirmedModelFrame.current' in scorer
             and 'const retrieving=msg.active && msg.dartsRecorded===3 && requestedTakeout.current' in scorer
