@@ -384,3 +384,31 @@ describe('delayed recognition of three independent impacts',()=>{
    expect(gate.available('other',0,5000)).toBe(false);
  });
 });
+
+it('allows an already independently confirmed strong tip with new local foreground without two further scans',()=>{
+ const permit=new DartArrivalPermit(),a=board(),b=board();
+ shaft(b,80,100);
+ const t={...tip(600000),confidence:.9},project=()=>[.35,.39];
+ expect(permit.recoverLocatedArrival('v',0,1000,a,b,t,[],project,true)).toBe(true);
+ expect(permit.reserve('v',0,1000,t)).toBe(true);
+ permit.acknowledge('v',1);
+ expect(permit.recoverLocatedArrival('v',1,1600,b,b,tip(700000),[t],project,true)).toBe(false);
+});
+it('retires an unresolved impact after 2.4 seconds without dropping the independently witnessed later dart',()=>{
+ const gate=new DartArrivalPermit(),empty=board(),a=board(),b=board(),roi=new Uint8Array(W*W).fill(1);
+ shaft(a,50,70);shaft(b,50,70);shaft(b,65,125);
+ for(const [index,photo] of [empty,a,b].entries()){
+   for(let i=0;i<8;i++)gate.observe('v',0,photo,index*8+i+1,1000+index*1000+i*100,roi);
+ }
+ expect(gate.bufferedCount).toBe(2);
+ const first=gate.impactPhoto;
+ expect(gate.retireUnresolvedHead(3500)).toBe(false);
+ expect(gate.retireUnresolvedHead(5100)).toBe(true);
+ expect(gate.impactPhoto).not.toBe(first);
+ expect(gate.bufferedCount).toBe(1);
+ const t=tip(600000),support=arrivalTipSupport(gate.beforePhoto,gate.impactPhoto,()=>[.31,.488]);
+ expect(gate.choose([t],[],support)).toEqual(t);
+ expect(gate.reserve('v',0,5100,t)).toBe(true);
+ gate.acknowledge('v',1);
+ expect(gate.bufferedCount).toBe(0);
+});
