@@ -985,6 +985,63 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       if(!photo || !sceneGate.current.allow(ctx.key,ctx.dartsRecorded,tips,photo,Date.now(),
         local||verifiedEstimate)){""")
 
+    # A known high-confidence visible tip teaches which end of the
+    # silhouette is the point on THIS camera. Learn only from a single
+    # newly acknowledged ordinary model score, never from an estimate.
+    patch(scorer,
+      'import { TemporalDartTracker, PersistentDartEvidence, readTemporalCamera, TEMPORAL_POLL_MS, type TemporalFrame }',
+      'import { TemporalDartTracker, PersistentDartEvidence, ShaftDirectionCalibration, detectFragmentedArrival, readTemporalCamera, TEMPORAL_POLL_MS, type TemporalFrame, type TemporalGuess }')
+    patch(scorer,
+      '  const persistentArrival=useRef(new PersistentDartEvidence());',
+      """  const persistentArrival=useRef(new PersistentDartEvidence());
+  const shaftCalibration=useRef(new ShaftDirectionCalibration());
+  const pendingCalibration=useRef<{key:string;count:number;photo:TemporalFrame;
+    shape:TemporalGuess;tip:readonly number[]}|null>(null);""")
+    patch(scorer,
+      '        sceneGate.current.setRegion(null);\n        persistentArrival.current.reset();',
+      """        sceneGate.current.setRegion(null);
+        persistentArrival.current.reset();
+        shaftCalibration.current.reset();
+        pendingCalibration.current=null;""")
+    patch(scorer,
+      '        confirmedModel.current.reset();\n        persistentArrival.current.reset();',
+      """        confirmedModel.current.reset();
+        persistentArrival.current.reset();
+        pendingCalibration.current=null;""")
+    patch(scorer,
+      '      const acknowledgedPhoto=sceneGate.current.acknowledge(msg.key,msg.dartsRecorded);',
+      """      const acknowledgedPhoto=sceneGate.current.acknowledge(msg.key,msg.dartsRecorded);
+      const example=pendingCalibration.current;
+      if(example && acknowledgedPhoto===example.photo && msg.key===example.key &&
+         msg.dartsRecorded===example.count+1){
+        shaftCalibration.current.learn(example.shape,example.tip);
+      }
+      if(msg.key!==old.key||msg.dartsRecorded!==old.dartsRecorded)
+        pendingCalibration.current=null;""")
+    patch(scorer,
+      '          g=>scorePhysicalDart(g,project)?.label??null);',
+      '          g=>scorePhysicalDart(g,project)?.label??null,g=>shaftCalibration.current.orient(g));')
+    patch(scorer,
+      """      if(!tips.some(t=>t.estimate)){
+        tips=tips.map(t=>({...t,visitGuard:{visitKey:ctx.key,expectedCount:ctx.dartsRecorded}}));
+      }""",
+      """      if(!estimated){
+        if(inverse && runtime && !pendingCalibration.current &&
+           acknowledgedTips.current.length===ctx.dartsRecorded){
+          const newTips=tips.filter(t=>t.confidence>=.80&&acknowledgedTips.current.every(
+            k=>Math.hypot(k.x-t.x,k.y-t.y)>14500));
+          const before=sceneGate.current.acceptedPhoto;
+          const empty=visualBoardReturn.current.emptyReference;
+          if(newTips.length===1 && before && empty){
+            const shape=detectFragmentedArrival(before,photo,empty,visualBoardReturn.current.regionMask);
+            const point=boardToNormalized([newTips[0].x,newTips[0].y],inverse,
+              sliderValueToLensK1(runtime.lensCalibration));
+            if(shape&&point)pendingCalibration.current={key:ctx.key,count:ctx.dartsRecorded,photo,shape,tip:point};
+          }
+        }
+        tips=tips.map(t=>({...t,visitGuard:{visitKey:ctx.key,expectedCount:ctx.dartsRecorded}}));
+      }""")
+
     (root/'src/client/public/dartline-build.txt').write_text(
       'dartline-v6.4.5-persistent-physical-recovery-RC\n',
       encoding='utf-8')
