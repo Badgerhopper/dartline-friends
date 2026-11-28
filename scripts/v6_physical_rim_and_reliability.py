@@ -415,7 +415,7 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       '      inferenceMs: Math.round(vision.frame?.ms ?? 0),',
       """      inferenceMs: Math.round(vision.frame?.ms ?? 0),
       cameraTrace: [
-        'Scorer v6.4.7 | '+status+' | '+view,
+        'Scorer v6.4.8 | '+status+' | '+view,
         'Camera '+(vision.cameraActive?'on':'off')+' | scoring '+scoring,
         'Context '+(visitContext.current.key?'present':'MISSING')+
           ' | active '+visitContext.current.active+
@@ -465,12 +465,12 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       """      <details className="dartline-hud-slot-hint" style={{display:'block',textAlign:'left',padding:8}}>
         <summary>Camera Diagnostics · {cameraReport?.inferenceMs??0} ms AI</summary>
         <pre style={{whiteSpace:'pre-wrap',textAlign:'left',fontSize:12}}>{[
-          'HUD v6.4.7 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
+          'HUD v6.4.8 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
           cameraReport?'Health received | scoring '+cameraReport.scoring:'No camera health received',
           ...(cameraReport?.cameraTrace?.length?cameraReport.cameraTrace:['No scorer trace received'])
         ].join('\\n')}</pre>
         <button type="button" onClick={()=>void navigator.clipboard?.writeText([
-          'HUD v6.4.7 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
+          'HUD v6.4.8 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
           cameraReport?'Health received | scoring '+cameraReport.scoring:'No camera health received',
           ...(cameraReport?.cameraTrace??['No scorer trace received'])
         ].join('\\n')).catch(()=>{})}>Copy diagnostics</button>
@@ -1239,8 +1239,39 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       """      confirmedModelFrame.current=frame;
       if(frame.shadowRescue)trace('Dark-section contrast rescue scan');""")
 
+    # Do not lose the second/third arrival if the first is still awaiting
+    # independent model confirmation. Keep the original event photo for
+    # identity ranking, and require real local evidence for buffered events.
+    patch(scorer,
+      'arrivalTipSupport(arrivalPermit.current.beforePhoto??sceneGate.current.acceptedPhoto,photo,',
+      'arrivalTipSupport(arrivalPermit.current.beforePhoto??sceneGate.current.acceptedPhoto,arrivalPermit.current.impactPhoto??photo,')
+    patch(scorer,
+      'arrivalPermit.current.age(now)>=1200 && arrivalPermit.current.hasPersistentForeground && !arrivalPermit.current.pending',
+      'arrivalPermit.current.age(now)>=1200 && arrivalPermit.current.hasPersistentForeground && !arrivalPermit.current.pending && !arrivalPermit.current.needsEventSupport')
+    # Report each distinct stage rather than claiming that an AI scan
+    # necessarily reached the scorer. These counters are on-device only.
+    patch(scorer,
+      '      if(!stable.length)stable=confirmedModel.current.retryConfirmed(now);',
+      """      if(!stable.length)stable=confirmedModel.current.retryConfirmed(now);
+      trace('Recognition: '+observed.tips.length+' raw, '+current.length+
+        ' eligible, '+stable.length+' confirmed; '+arrivalPermit.current.bufferedCount+' pending impacts');""")
+    patch(scorer,
+      '      if(!chosen || (estimated && !verifiedEstimate) ||',
+      """      if(!chosen){trace('Recognition: no unmatched tip supported by current impact');return;}
+      if((estimated && !verifiedEstimate) ||""")
+    # Avoid using a shadow-only negative as evidence to reset a normal
+    # track: enhanced scans are supplemental, not a new raw camera scene.
+    patch(scorer,
+      '      let stable=confirmedModel.current.observe(current,now);',
+      '      if(frame.shadowRescue && !current.length)return;\n      let stable=confirmedModel.current.observe(current,now);')
+    # Weak model candidates can use the actual pre-impact photo rather than
+    # a full-board checkpoint which already included a later unscored dart.
+    patch(scorer,
+      'localTipArrival(sceneGate.current.acceptedPhoto,frame.temporalPhoto??null,[t],',
+      'localTipArrival(arrivalPermit.current.beforePhoto??sceneGate.current.acceptedPhoto,frame.temporalPhoto??null,[t],')
+
     (root/'src/client/public/dartline-build.txt').write_text(
-      'dartline-v6.4.7-dark-bed-rescue-RC\n',
+      'dartline-v6.4.8-buffered-arrivals-RC\n',
       encoding='utf-8')
     print('DartLine v6 DRAFT physical board-only MISS recognition enabled')
 
