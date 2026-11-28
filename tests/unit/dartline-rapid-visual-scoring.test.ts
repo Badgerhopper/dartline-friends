@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {boardImageChangedFraction,sameTipSet,VisualScoringDeduper,
-  RapidVisualRecovery,ScoringSceneGate,VISUAL_DUPLICATE_RETRY_MS} from '../../src/client/lib/rapidVisualScoring';
+  RapidVisualRecovery,ScoringSceneGate,localTipArrival,VISUAL_DUPLICATE_RETRY_MS} from '../../src/client/lib/rapidVisualScoring';
 import {IdleTipRecovery, IDLE_RECOVERY_MIN_SEPARATION_MS} from '../../src/client/lib/idleTipRecovery';
 import type {TemporalFrame} from '../../src/client/lib/temporalDartEvidence';
 import type {BoardTip} from '../../src/shared/vision/types';
@@ -210,4 +210,26 @@ it('requires independent confirmation of a larger model batch after substantial 
  expect(gate.allow('v',0,tips,{...b,data:b.data.slice()},1700)).toBe(true);
  gate.acknowledge('v',3);
  expect(gate.allow('v',3,tips,b,2500)).toBe(false);
+});
+
+describe('fast local confirmation for small unobstructed darts',()=>{
+ it('confirms an independent strong tip after 275ms rather than waiting a full second',()=>{
+   const scheduler=new RapidVisualRecovery(275,450),model=new IdleTipRecovery(250,350);
+   scheduler.newPhysicalDart(1000);scheduler.finished(1000,true);
+   expect(model.observe([tip(550000)],1000)).toEqual([]);
+   expect(scheduler.shouldProbe(1274,true)).toBe(false);
+   expect(scheduler.shouldProbe(1275,true)).toBe(true);
+   expect(model.observe([tip(550200)],1275)).toHaveLength(1);
+ });
+ it('a small local patch can authorize a separated confirmed tip, not an old tip or remote movement',()=>{
+   const before=board(),after=board();
+   for(let y=121;y<125;y++)for(let x=120;x<126;x++){
+     const k=(y*W+x)*4;after.data[k]=240;after.data[k+1]=200;after.data[k+2]=50;
+   }
+   const t=tip(600000),project=()=>[.48,.48];
+   expect(localTipArrival(before,after,[t],[],project)).toBe(true);
+   expect(localTipArrival(before,after,[t],[t],project)).toBe(false);
+   expect(localTipArrival(before,after,[t],[],()=>[.8,.8])).toBe(false);
+   expect(localTipArrival(after,after,[t],[],project)).toBe(false);
+ });
 });
