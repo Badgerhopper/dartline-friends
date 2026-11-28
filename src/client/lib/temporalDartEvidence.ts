@@ -185,7 +185,7 @@ function fitShape(pts:number[],w:number,h:number,changeFraction:number,fragmente
     if(across>maxPerp)maxPerp=across;
   }
   const length=far-near,width=maxPerp-minPerp;
-  if(length<MIN_LENGTH||width>MAX_WIDTH||width>length*(fragmented?.65:.5))return null;
+  if(length<MIN_LENGTH||width>MAX_WIDTH||width>length*(fragmented ? .65 : .5))return null;
   const band=Math.max(3,length*0.17);
   let nearCount=0,farCount=0,nearSum=0,farSum=0;
   for(let i=0;i<proj.length;i++){
@@ -398,14 +398,15 @@ export class PersistentDartEvidence {
   private count=-1;
   private lastId=-1;
   private lastAt=0;
-  private prior:{guess:TemporalGuess;firstAt:number;sightings:number}|null=null;
+  private prior:{guess:TemporalGuess;firstAt:number;sightings:number;label:string}|null=null;
   reset():void {
     this.key='';this.baseline=null;this.count=-1;this.lastId=-1;
     this.lastAt=0;this.prior=null;
   }
   observe(key:string,count:number,before:TemporalFrame|null,after:TemporalFrame,
     empty:TemporalFrame|null,region:Uint8Array|null,frameId:number,now:number,
-    accept?:(x:number,y:number)=>boolean):TemporalGuess|null {
+    accept?:(x:number,y:number)=>boolean,
+    classify?:(g:TemporalGuess)=>string|null):TemporalGuess|null {
     if(key!==this.key||count!==this.count||before!==this.baseline){
       this.reset();this.key=key;this.count=count;this.baseline=before;
     }
@@ -413,15 +414,16 @@ export class PersistentDartEvidence {
        frameId===this.lastId||now-this.lastAt<240)return null;
     this.lastId=frameId;this.lastAt=now;
     const g=detectFragmentedArrival(before,after,empty,region,accept);
-    if(!g||!g.axis){this.prior=null;return null;}
+    const label=g?(classify?classify(g):'arrival'):null;
+    if(!g||!g.axis||label===null){this.prior=null;return null;}
     const p=this.prior;
-    if(!p||!p.guess.axis||now-p.firstAt>2200||
+    if(!p||!p.guess.axis||p.label!==label||now-p.firstAt>2200||
        Math.hypot((g.x-p.guess.x)*after.width,(g.y-p.guess.y)*after.height)>6||
        g.axis.x*p.guess.axis.x+g.axis.y*p.guess.axis.y<.75){
-      this.prior={guess:g,firstAt:now,sightings:1};return null;
+      this.prior={guess:g,firstAt:now,sightings:1,label};return null;
     }
     p.sightings++;
     p.guess=g;
-    return p.sightings>=3&&now-p.firstAt>=480?g:null;
+    return p.sightings>=3&&now-p.firstAt>=800?g:null;
   }
 }
