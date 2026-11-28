@@ -415,7 +415,7 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       '      inferenceMs: Math.round(vision.frame?.ms ?? 0),',
       """      inferenceMs: Math.round(vision.frame?.ms ?? 0),
       cameraTrace: [
-        'Scorer v6.4.4 | '+status+' | '+view,
+        'Scorer v6.4.5 | '+status+' | '+view,
         'Camera '+(vision.cameraActive?'on':'off')+' | scoring '+scoring,
         'Context '+(visitContext.current.key?'present':'MISSING')+
           ' | active '+visitContext.current.active+
@@ -465,12 +465,12 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       """      <details className="dartline-hud-slot-hint" style={{display:'block',textAlign:'left',padding:8}}>
         <summary>Camera Diagnostics · {cameraReport?.inferenceMs??0} ms AI</summary>
         <pre style={{whiteSpace:'pre-wrap',textAlign:'left',fontSize:12}}>{[
-          'HUD v6.4.4 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
+          'HUD v6.4.5 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
           cameraReport?'Health received | scoring '+cameraReport.scoring:'No camera health received',
           ...(cameraReport?.cameraTrace?.length?cameraReport.cameraTrace:['No scorer trace received'])
         ].join('\\n')}</pre>
         <button type="button" onClick={()=>void navigator.clipboard?.writeText([
-          'HUD v6.4.4 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
+          'HUD v6.4.5 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
           cameraReport?'Health received | scoring '+cameraReport.scoring:'No camera health received',
           ...(cameraReport?.cameraTrace??['No scorer trace received'])
         ].join('\\n')).catch(()=>{})}>Copy diagnostics</button>
@@ -868,8 +868,122 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
           t=>boardToNormalized([t.x,t.y],inverse,sliderValueToLensK1(runtime.lensCalibration))));
       if(!photo || !sceneGate.current.allow(ctx.key,ctx.dartsRecorded,tips,photo,Date.now(),local)){""")
 
+    # The neural model is allowed to miss a tiny or obstructed tip. A
+    # persistent new physical shaft is a second source of evidence, but
+    # not a second independent authority: it shares the same atomic visit
+    # and count checkpoint as ordinary recognition.
+    patch(scorer,
+      'import { TemporalDartTracker, readTemporalCamera, TEMPORAL_POLL_MS, type TemporalFrame }',
+      'import { TemporalDartTracker, PersistentDartEvidence, readTemporalCamera, TEMPORAL_POLL_MS, type TemporalFrame }')
+    patch(scorer,
+      '  const confirmedModel=useRef(new IdleTipRecovery(250,350));',
+      '  const confirmedModel=useRef(new IdleTipRecovery(250,350,.30));\n  const persistentArrival=useRef(new PersistentDartEvidence());')
+    patch(scorer,
+      '        confirmedModel.current.reset();',
+      '        confirmedModel.current.reset();\n        persistentArrival.current.reset();')
+    patch(scorer,
+      '        sceneGate.current.setRegion(null);',
+      '        sceneGate.current.setRegion(null);\n        persistentArrival.current.reset();')
+    # A weak prediction can contribute ONLY when a local newly arrived
+    # foreground patch independently corroborates it. Never lower the
+    # removal verifier's confidence requirement or the external scorer.
+    patch(scorer,
+      '    if(onBoard===null)return;\n    tips=onBoard;',
+      '    if(onBoard===null && (!visitContext.current.active || takeoutExclusive.current))return;\n    tips=onBoard??[];')
+    patch(scorer,
+      """      const observed=recoverBoard(frame.keypoints,vision.settings.boardThreshold,
+        Math.min(vision.settings.tipThreshold,RELAXED_TIP_THRESHOLD),runtime.lensCalibration);
+      if(!observed)return;
+      const current=observed.tips.filter(t=>boardImpactRegion(t.x,t.y)!=='outside');""",
+      """      const observed=recoverBoard(frame.keypoints,vision.settings.boardThreshold,
+        Math.min(vision.settings.tipThreshold,.30),runtime.lensCalibration);
+      if(!observed)return;
+      const inverse=invertMatrix3x3(observed.homography);
+      const current=observed.tips.filter(t=>boardImpactRegion(t.x,t.y)!=='outside' &&
+        (t.confidence>=RELAXED_TIP_THRESHOLD ||
+          (inverse && acknowledgedTips.current.length===visitContext.current.dartsRecorded &&
+           localTipArrival(sceneGate.current.acceptedPhoto,frame.temporalPhoto??null,[t],
+             acknowledgedTips.current,p=>boardToNormalized([p.x,p.y],inverse,
+               sliderValueToLensK1(runtime.lensCalibration)),.30))));""")
+    patch(scorer,
+      't=>boardToNormalized([t.x,t.y],inverse,sliderValueToLensK1(runtime.lensCalibration))));',
+      't=>boardToNormalized([t.x,t.y],inverse,sliderValueToLensK1(runtime.lensCalibration)),.30));')
+    # Discard single-frame guesses as automatic candidates. The confirmed
+    # fallback below owns the captured photo and may publish an editable
+    # estimated score only after three independent, consistent sightings.
+    patch(scorer,
+      """      const pendingEstimate=deferredEstimate.current;
+      if(pendingEstimate){
+        if(pendingEstimate.key!==ctx.key || pendingEstimate.count!==ctx.dartsRecorded ||
+           now-pendingEstimate.at>3000)deferredEstimate.current=null;
+        else if(now-pendingEstimate.at>=950){
+          const tip=pendingEstimate.tip;
+          if(window.parent!==window)
+            window.parent.postMessage({type:'dartline:temporal-guess',
+              visitKey:ctx.key,x:tip.x,y:tip.y,
+              label:scoreFromBoardCoords(tip.x,tip.y).label,
+              confidence:tip.confidence,obscured:true},window.location.origin);
+          deferredEstimate.current=null;
+        }
+      }""",
+      """      const pendingEstimate=deferredEstimate.current;
+      if(pendingEstimate && (pendingEstimate.key!==ctx.key ||
+        pendingEstimate.count!==ctx.dartsRecorded || now-pendingEstimate.at>1800))
+        deferredEstimate.current=null;""")
+    patch(scorer,
+      """      if(!runtime?.camera.active || !frame?.result){trace('Physical scanner: waiting for board pose');return;}
+      const guess=temporalDartTracker.current.observe(image,now,""",
+      """      if(!runtime?.camera.active || !frame?.result){trace('Physical scanner: waiting for board pose');return;}
+      const inBoard=(gx:number,gy:number)=>{
+        const p=project(gx,gy);
+        return !!p && boardImpactRegion(p[0],p[1])!=='outside';
+      };
+      if(decodedFrameId!==null && locatedVideoSource.current===stream &&
+         lastLocatedAt.current>0 && now-lastLocatedAt.current<=12000){
+        const confirmed=persistentArrival.current.observe(ctx.key,ctx.dartsRecorded,
+          sceneGate.current.acceptedPhoto,image,visualBoardReturn.current.emptyReference,
+          visualBoardReturn.current.regionMask,decodedFrameId,now,inBoard,
+          g=>scorePhysicalDart(g,project)?.label??null);
+        if(confirmed && !sceneGate.current.hasPendingReport(now)){
+          const hit=scorePhysicalDart(confirmed,project);
+          if(hit){
+            deferredEstimate.current={key:ctx.key,count:ctx.dartsRecorded,at:now,photo:image,
+              tip:{x:hit.x,y:hit.y,confidence:confirmed.confidence,
+                estimate:{visitKey:ctx.key,expectedCount:ctx.dartsRecorded}}};
+            trace('Persistent physical arrival: estimated '+hit.label);
+            latestOnTips.current([deferredEstimate.current.tip],0);
+            return;
+          }
+        }
+      }
+      const guess=temporalDartTracker.current.observe(image,now,""")
+    patch(scorer,
+      """      const physical=scorePhysicalDart(guess,project);
+      if(physical && (physical.label!=='miss'||strongNewPhysicalMiss(x,y,guess)) &&
+         guess.recordedBefore===ctx.dartsRecorded &&
+         ctx.dartsRecorded<3 && decodedFrameId!==null &&
+         locatedVideoSource.current===stream &&
+         lastLocatedAt.current>0 && now-lastLocatedAt.current<=12000){
+        // Atomic visit/count prevents the normal AI and visual fallback
+        // from both claiming the same arrival. Visible and hidden hits,
+        // including the number ring, use the same independent pathway.
+        deferredEstimate.current={key:ctx.key,count:ctx.dartsRecorded,at:now,photo:image,
+          tip:{x:physical.x,y:physical.y,confidence:guess.confidence,
+            estimate:{visitKey:ctx.key,expectedCount:ctx.dartsRecorded}}};
+        return;
+      }""",
+      """      if(strongNewPhysicalMiss(x,y,guess))
+        trace('Physical scanner: outer miss candidate awaiting persistent evidence');""")
+    patch(scorer,
+      '      if(!photo || !sceneGate.current.allow(ctx.key,ctx.dartsRecorded,tips,photo,Date.now(),local)){',
+      """      const verifiedEstimate=estimated && deferredEstimate.current?.key===ctx.key &&
+        deferredEstimate.current.count===ctx.dartsRecorded &&
+        tips.length===1 && tips[0]===deferredEstimate.current.tip;
+      if(!photo || !sceneGate.current.allow(ctx.key,ctx.dartsRecorded,tips,photo,Date.now(),
+        local||verifiedEstimate)){""")
+
     (root/'src/client/public/dartline-build.txt').write_text(
-      'dartline-v6.4.4-fast-local-confirmation-RC\n',
+      'dartline-v6.4.5-persistent-physical-recovery-RC\n',
       encoding='utf-8')
     print('DartLine v6 DRAFT physical board-only MISS recognition enabled')
 
