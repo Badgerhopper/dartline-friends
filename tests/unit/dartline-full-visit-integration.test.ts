@@ -3,7 +3,7 @@ import {ScoringSession} from '../../src/server/scoring/session';
 import {makeMatch} from '../helpers';
 import type {MatchState} from '../../src/shared/types';
 import type {BoardTip} from '../../src/shared/vision/types';
-import {TemporalDartTracker,type TemporalFrame} from '../../src/client/lib/temporalDartEvidence';
+import {TemporalDartTracker,PersistentDartEvidence,type TemporalFrame} from '../../src/client/lib/temporalDartEvidence';
 import {scorePhysicalDart} from '../../src/client/lib/physicalBoardImpact';
 import {VisualBoardReturn} from '../../src/client/lib/visualBoardReturn';
 import {ScoringSceneGate} from '../../src/client/lib/rapidVisualScoring';
@@ -333,6 +333,58 @@ describe('camera reports -> server tracker -> match -> verified takeout -> next 
         expect(g.darts()).toBe(0);
         expect(g.session.addGuardedTips('phone-1',[a],key,0)).toBe(false);
       }
+    }finally{g.close();}
+  });
+  it('recovers a close hidden arrival and a physical outer-ring miss through the actual estimated-score route',()=>{
+    const g=game(),scene=new ScoringSceneGate(),physical=new PersistentDartEvidence();
+    const size=256;
+    const empty:TemporalFrame={width:size,height:size,data:new Uint8Array(size*size*4)};
+    for(let i=0;i<size*size;i++){
+      empty.data[i*4]=100;empty.data[i*4+1]=100;empty.data[i*4+2]=100;empty.data[i*4+3]=255;
+    }
+    const add=(f:TemporalFrame,x:number,y:number)=>{
+      const out={...f,data:f.data.slice()};
+      const dot=(cx:number,r:number)=>{
+        for(let yy=y-r;yy<=y+r;yy++)for(let xx=cx-r;xx<=cx+r;xx++){
+          const k=(yy*size+xx)*4;out.data[k]=220;out.data[k+1]=40;out.data[k+2]=150;
+        }
+      };
+      for(let i=0;i<11;i++)dot(x+i,1);
+      for(let i=18;i<24;i++)dot(x+i,3);
+      return out;
+    };
+    let now=Date.now(),id=0;
+    const step=()=>{now+=450;vi.setSystemTime(now);return now;};
+    const project=(x:number,y:number)=>[x*1_000_000,y*1_000_000];
+    try{
+      const m=g.state(),key=[m.id,m.legs.length,m.visits.length,m.currentPlayerIndex].join(':');
+      const first=add(empty,70,100),second=add(first,72,113),third=add(second,228,128);
+      const a=point(70/size*1e6,100/size*1e6);
+      scene.prime(key,empty);
+      expect(scene.allow(key,0,[a],first,step())).toBe(true);
+      expect(g.session.addGuardedTips('phone-1',[a],key,0)).toBe(true);
+      scene.acknowledge(key,1);
+      for(const [count,photo] of [[1,second],[2,third]] as const){
+        const classify=(candidate:Parameters<typeof scorePhysicalDart>[0])=>scorePhysicalDart(candidate,project)?.label??null;
+        expect(physical.observe(key,count,scene.acceptedPhoto,photo,empty,null,++id,step(),undefined,classify)).toBeNull();
+        expect(physical.observe(key,count,scene.acceptedPhoto,photo,empty,null,++id,step(),undefined,classify)).toBeNull();
+        const recovered=physical.observe(key,count,scene.acceptedPhoto,photo,empty,null,++id,step(),undefined,classify);
+        expect(recovered).not.toBeNull();
+        const result=scorePhysicalDart(recovered!,project);
+        expect(result).not.toBeNull();
+        const b={x:result!.x,y:result!.y,confidence:recovered!.confidence,
+          estimate:{visitKey:key,expectedCount:count}};
+        expect(scene.allow(key,count,[b],photo,now,true)).toBe(true);
+        expect(g.session.addEstimatedTip('phone-1',b,key,count)).toBe(true);
+        scene.acknowledge(key,count+1);
+        expect(g.darts()).toBe(count+1);
+        expect(g.session.addEstimatedTip('phone-1',b,key,count)).toBe(false);
+        expect(physical.observe(key,count+1,scene.acceptedPhoto,photo,empty,null,++id,step(),undefined,classify)).toBeNull();
+      }
+      expect(g.state().currentVisit!.darts[2].score.label).toBe('miss');
+      g.submitAfterTakeout();
+      expect(g.state().visits).toHaveLength(1);
+      expect(g.darts()).toBe(0);
     }finally{g.close();}
   });
   it('two empty reports from much different times cannot complete a visit',()=>{
