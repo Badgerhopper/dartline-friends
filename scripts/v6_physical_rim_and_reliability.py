@@ -1462,12 +1462,64 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       trace('Candidates: '+current.map(t=>scoreFromBoardCoords(t.x,t.y).label+
         '@'+t.confidence.toFixed(2)+(acknowledgedTips.current.some(k=>
         Math.hypot(k.x-t.x,k.y-t.y)<14500)?' old':' new')).join(', '));""")
+    # The rules engine locks a visit on a bust or checkout even if fewer
+    # than three darts were thrown. Propagate that authoritative flag.
+    patch(hud, "  const monitorTakeout = prepareTakeout && darts.length===3;",
+      "  const monitorTakeout = prepareTakeout && (darts.length===3 || match.currentVisit?.locked===true);")
+    patch(hud, "&& match.status==='in_progress' && darts.length>=2;",
+      "&& match.status==='in_progress';")
+    source=hud.read_text(encoding='utf-8')
+    old="key:visitIdentity, active:ownsVisit, dartsRecorded:darts.length, knownTips:"
+    if source.count(old)!=2:raise RuntimeError('short-visit HUD context mismatch')
+    source=source.replace(old,"key:visitIdentity, active:ownsVisit, dartsRecorded:darts.length, locked:match.currentVisit?.locked===true, knownTips:")
+    source=source.replace('[visitIdentity,ownsVisit,darts]','[visitIdentity,ownsVisit,darts,match.currentVisit?.locked]')
+    source=source.replace("Waiting for three recorded darts","Waiting for completed visit")
+    hud.write_text(source,encoding='utf-8')
+    # The context and monitor may arrive in either order, including after
+    # iframe restart. Validate the current count and locked flag at both.
+    patch(scorer, "const visitContext = useRef({key:'',active:false,dartsRecorded:0});",
+      "const visitContext = useRef({key:'',active:false,dartsRecorded:0,locked:false});")
+    patch(scorer, "key:msg.key, active:msg.active, dartsRecorded:msg.dartsRecorded,",
+      "key:msg.key, active:msg.active, dartsRecorded:msg.dartsRecorded, locked:msg.locked===true,")
+    source=scorer.read_text(encoding='utf-8')
+    source=source.replace('visitContext.current.dartsRecorded===3',
+      '(visitContext.current.dartsRecorded===3 || (visitContext.current.dartsRecorded>0 && visitContext.current.locked))')
+    source=source.replace('visitContext.current.dartsRecorded!==3',
+      '!(visitContext.current.dartsRecorded===3 || (visitContext.current.dartsRecorded>0 && visitContext.current.locked))')
+    source=source.replace('ctx.dartsRecorded===3','(ctx.dartsRecorded===3 || (ctx.dartsRecorded>0 && ctx.locked))')
+    source=source.replace('ctx.dartsRecorded!==3','!(ctx.dartsRecorded===3 || (ctx.dartsRecorded>0 && ctx.locked))')
+    source=source.replace('msg.dartsRecorded===3','(msg.dartsRecorded===3 || (msg.dartsRecorded>0 && msg.locked===true))')
+    source=source.replace('visualBoardReturn.current.observe(image,ctx.dartsRecorded,now,true)',
+      'visualBoardReturn.current.observe(image,ctx.dartsRecorded,now,true,takeoutExclusive.current)')
+    source=source.replace('visualBoardReturn.current.matchesCurrentEmpty(image,ctx.dartsRecorded)',
+      'visualBoardReturn.current.matchesCurrentEmpty(image,ctx.dartsRecorded,takeoutExclusive.current)')
+    source=source.replace('visualBoardReturn.current.matchesCurrentEmpty(frame.temporalPhoto,3)',
+      'visualBoardReturn.current.matchesCurrentEmpty(frame.temporalPhoto,visitContext.current.dartsRecorded,takeoutExclusive.current)')
+    source=source.replace('scanKind,visitContext.current.dartsRecorded,Date.now())',
+      'scanKind,visitContext.current.dartsRecorded,Date.now(),takeoutExclusive.current)')
+    source=source.replace('if(takeoutExclusive.current || !ctx.active || ctx.dartsRecorded>=3',
+      'if(takeoutExclusive.current || ctx.locked || !ctx.active || ctx.dartsRecorded>=3')
+    scorer.write_text(source,encoding='utf-8')
+    patch(session, "          : dartCount!==3 ? 'Waiting for three recorded darts'",
+      "          : dartCount!==3 && !match?.currentVisit?.locked ? 'Waiting for completed visit'")
+    patch(session, "          dartCount,Date.now()) && match) {",
+      "          dartCount,Date.now(),match?.currentVisit?.locked===true) && match) {")
+    # Misses already have a separate physical-rim boundary. A confirmed
+    # visible shaft on the outer ring should not face an extra .86 gate
+    # after three consistent shape sightings and a witnessed impact.
+    patch(scorer, '(!strongNewPhysicalMiss(hit.x,hit.y,confirmed) || confirmed.confidence<.86)',
+      '(!strongNewPhysicalMiss(hit.x,hit.y,confirmed) || confirmed.confidence<.78)')
+    # Recovery should not be starved indefinitely by an unsupported raw
+    # candidate, particularly when a dark tip only appears in contrast.
+    patch(scorer,
+      'Date.now()-lastRawCandidateAt.current<1400);',
+      'Date.now()-lastRawCandidateAt.current<1400 && recoveryStats.current.completed%5!==4);')
     # Keep the visible release identifier synchronized with the build.
     for target in (scorer,hud):
         source=target.read_text(encoding='utf-8')
-        target.write_text(source.replace('v6.4.9','v6.4.10'),encoding='utf-8')
+        target.write_text(source.replace('v6.4.9','v6.4.11'),encoding='utf-8')
     (root/'src/client/public/dartline-build.txt').write_text(
-      'dartline-v6.4.10-independent-contrast-RC\n',
+      'dartline-v6.4.11-locked-visit-RC\n',
       encoding='utf-8')
     print('DartLine v6 DRAFT physical board-only MISS recognition enabled')
 
