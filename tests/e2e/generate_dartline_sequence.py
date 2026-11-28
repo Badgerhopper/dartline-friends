@@ -53,3 +53,13 @@ for i,m in enumerate(masks,1):
     alpha=cv2.GaussianBlur(revealed.astype(np.float32)/255,(5,5),0)[...,None]
     save(str(i),(full*alpha+base*(1-alpha)).astype(np.uint8))
 print("Sequential public-photo fixtures generated; registration inliers:",int(inliers.sum()))
+
+# Separate controlled low-shadow replay of the same labelled dart photos.
+# Do not change coordinates or labels. Compress shadow contrast, while
+# leaving midtones and cream beds nearly unchanged.
+lut=np.arange(256,dtype=np.float32)
+lut[:110]=lut[:110]*(0.70+0.30*lut[:110]/110)
+lut=np.rint(lut).astype(np.uint8)
+for i in range(4):
+    im=cv2.imread(str(root/f"dartline-sequence-{i}.jpg"))
+    cv2.imwrite(str(root/f"dartline-dark-{i}.jpg"),cv2.LUT(im,lut),[cv2.IMWRITE_JPEG_QUALITY,97])
