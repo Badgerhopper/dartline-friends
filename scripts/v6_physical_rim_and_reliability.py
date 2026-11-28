@@ -415,7 +415,7 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       '      inferenceMs: Math.round(vision.frame?.ms ?? 0),',
       """      inferenceMs: Math.round(vision.frame?.ms ?? 0),
       cameraTrace: [
-        'Scorer v6.4.8 | '+status+' | '+view,
+        'Scorer v6.4.9 | '+status+' | '+view,
         'Camera '+(vision.cameraActive?'on':'off')+' | scoring '+scoring,
         'Context '+(visitContext.current.key?'present':'MISSING')+
           ' | active '+visitContext.current.active+
@@ -465,12 +465,12 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       """      <details className="dartline-hud-slot-hint" style={{display:'block',textAlign:'left',padding:8}}>
         <summary>Camera Diagnostics · {cameraReport?.inferenceMs??0} ms AI</summary>
         <pre style={{whiteSpace:'pre-wrap',textAlign:'left',fontSize:12}}>{[
-          'HUD v6.4.8 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
+          'HUD v6.4.9 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
           cameraReport?'Health received | scoring '+cameraReport.scoring:'No camera health received',
           ...(cameraReport?.cameraTrace?.length?cameraReport.cameraTrace:['No scorer trace received'])
         ].join('\\n')}</pre>
         <button type="button" onClick={()=>void navigator.clipboard?.writeText([
-          'HUD v6.4.8 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
+          'HUD v6.4.9 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
           cameraReport?'Health received | scoring '+cameraReport.scoring:'No camera health received',
           ...(cameraReport?.cameraTrace??['No scorer trace received'])
         ].join('\\n')).catch(()=>{})}>Copy diagnostics</button>
@@ -1270,8 +1270,110 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       'localTipArrival(sceneGate.current.acceptedPhoto,frame.temporalPhoto??null,[t],',
       'localTipArrival(arrivalPermit.current.beforePhoto??sceneGate.current.acceptedPhoto,frame.temporalPhoto??null,[t],')
 
+    # Retain the candidate labels the player actually sees. Incoming
+    # estimates may add alternatives, but cannot overwrite a visible
+    # button while the player is trying to tap it.
+    patch(hud,
+      """  const [temporalGuess,setTemporalGuess] = useState<{""",
+      """  const [temporalGuesses,setTemporalGuesses] = useState<{""")
+    patch(hud,
+      """    visitKey:string;obscured:boolean;
+  }|null>(null);""",
+      """    visitKey:string;obscured:boolean;slot:number;
+  }[]>([]);
+  const [dismissedGuessSlot,setDismissedGuessSlot]=useState('');
+  const guessSlot=visitIdentity+':'+darts.length;""")
+    patch(hud,
+      """         darts.length>=view.dartsPerVisit ||""",
+      """         raw.slot!==darts.length || dismissedGuessSlot===guessSlot ||
+         darts.length>=view.dartsPerVisit ||""")
+    patch(hud,
+      """      setTemporalGuess({x:raw.x,y:raw.y,
+        label:mapped.label,confidence:raw.confidence,
+        visitKey:raw.visitKey,obscured:raw.obscured===true});""",
+      """      setTemporalGuesses(previous=>{
+        const current=previous.filter(g=>g.visitKey===visitIdentity&&g.slot===darts.length);
+        if(current.some(g=>g.label===mapped.label)||current.length>=5)return current;
+        return [...current,{x:raw.x,y:raw.y,label:mapped.label,
+          confidence:raw.confidence,visitKey:raw.visitKey,
+          obscured:raw.obscured===true,slot:darts.length}];
+      });""")
+    patch(hud,
+      """  },[ownsVisit,visitIdentity,darts.length,view.dartsPerVisit]);
+  useEffect(()=>{setTemporalGuess(null);},[visitIdentity,darts.length]);""",
+      """  },[ownsVisit,visitIdentity,darts.length,view.dartsPerVisit,dismissedGuessSlot,guessSlot]);
+  useEffect(()=>{setTemporalGuesses([]);setDismissedGuessSlot('');},[visitIdentity,darts.length]);""")
+    patch(hud,
+      """      {temporalGuess && active && canAddDart && darts.length<view.dartsPerVisit && (
+        <div className="dartline-hud-temporal-guess" role="status">
+          <strong>Camera saw a possible hidden or missed dart: {temporalGuess.label}</strong>
+          <span>{temporalGuess.obscured
+            ? 'Tip partly hidden: estimated from the newly visible shaft'
+            : 'Estimated from the board change, not a confirmed AI tip'}</span>
+          <div className="dartline-hud-temporal-actions">
+            <Button size="xs" color="teal" onClick={()=>{
+              onAddDart({x:temporalGuess.x,y:temporalGuess.y,
+                score:scoreFromBoardCoords(temporalGuess.x,temporalGuess.y)});
+              setTemporalGuess(null);
+            }}>Use estimate</Button>
+            <Button size="xs" variant="default" onClick={()=>setTemporalGuess(null)}>Dismiss</Button>
+          </div>
+        </div>
+      )}""",
+      """      {temporalGuesses.some(g=>g.visitKey===visitIdentity&&g.slot===darts.length) &&
+        dismissedGuessSlot!==guessSlot && active && canAddDart && darts.length<view.dartsPerVisit && (
+        <div className="dartline-hud-temporal-guess" role="status">
+          <strong>Possible dart {darts.length+1} — choose a score</strong>
+          <span>Estimates stay here until you choose, dismiss, or a score is recorded.</span>
+          <div className="dartline-hud-temporal-actions" style={{display:'flex',flexWrap:'wrap',gap:6}}>
+            {temporalGuesses.filter(g=>g.visitKey===visitIdentity&&g.slot===darts.length).map(g=>(
+              <Button key={g.label} size="sm" color="teal" onClick={()=>{
+                setDismissedGuessSlot(guessSlot);setTemporalGuesses([]);
+                onAddDart({x:g.x,y:g.y,score:scoreFromBoardCoords(g.x,g.y)});
+              }}>{g.label}</Button>
+            ))}
+            <Button size="sm" variant="default" onClick={()=>{
+              setDismissedGuessSlot(guessSlot);setTemporalGuesses([]);
+            }}>Dismiss</Button>
+          </div>
+        </div>
+      )}""")
+    # Every estimate belongs to a specific scoreboard slot, not just visit.
+    scorerSource=scorer.read_text(encoding='utf-8')
+    scorerSource=scorerSource.replace("visitKey:ctx.key,x:hit.x,y:hit.y,label:hit.label,","visitKey:ctx.key,slot:ctx.dartsRecorded,x:hit.x,y:hit.y,label:hit.label,")
+    scorerSource=scorerSource.replace("type:'dartline:temporal-guess', visitKey:ctx.key,","type:'dartline:temporal-guess', visitKey:ctx.key,slot:ctx.dartsRecorded,")
+    scorer.write_text(scorerSource,encoding='utf-8')
+    # A bad head of the impact queue must not block a confirmed later
+    # arrival for twenty seconds. Preserve the user's manual alternatives.
+    patch(scorer,
+      """      if(!chosen){trace('Recognition: no unmatched tip supported by current impact');return;}""",
+      """      if(!chosen){
+        if(arrivalPermit.current.retireUnresolvedHead(when)){
+          rapidVisualRecovery.current.newPhysicalDart(when,true);
+          trace('Recognition: moved past unresolved impact; later event retained');
+        }else trace('Recognition: no unmatched tip supported by current impact');
+        return;
+      }""")
+    # Repeated full foreground fits on every camera tick can compete with
+    # the primary model on a mobile CPU. Only fit a physical estimate once
+    # there is a pending witnessed impact, and no report awaiting the server.
+    # The raw frame sampler, normal model and takeout logic are unchanged.
+    patch(scorer,
+      """      if(decodedFrameId!==null && locatedVideoSource.current===stream &&
+         lastLocatedAt.current>0 && now-lastLocatedAt.current<=12000){
+        const confirmed=persistentArrival.current.observe""",
+      """      if(decodedFrameId!==null && locatedVideoSource.current===stream &&
+         lastLocatedAt.current>0 && now-lastLocatedAt.current<=12000 &&
+         arrivalPermit.current.available(ctx.key,ctx.dartsRecorded,now) &&
+         !sceneGate.current.hasPendingReport(now) && !arrivalPermit.current.needsEventSupport){
+        const confirmed=persistentArrival.current.observe""")
+    # Prefer the raw model when it is already confirming a new tip.
+    patch(scorer,
+      '        recoveryStats.current.completed%3===2;',
+      '        arrivalPermit.current.bufferedCount>0 && recoveryStats.current.completed%4===3;')
+
     (root/'src/client/public/dartline-build.txt').write_text(
-      'dartline-v6.4.8-buffered-arrivals-RC\n',
+      'dartline-v6.4.9-bounded-recovery-RC\n',
       encoding='utf-8')
     print('DartLine v6 DRAFT physical board-only MISS recognition enabled')
 
