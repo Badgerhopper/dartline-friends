@@ -354,7 +354,8 @@ export function readTemporalCamera(
  */
 export function detectFragmentedArrival(before:TemporalFrame,after:TemporalFrame,
   empty:TemporalFrame,region:Uint8Array|null,
-  accept?:(x:number,y:number)=>boolean):TemporalGuess|null {
+  accept?:(x:number,y:number)=>boolean,
+  orient?:(guess:TemporalGuess)=>TemporalGuess):TemporalGuess|null {
   if(before.width!==after.width||before.height!==after.height||
      empty.width!==after.width||empty.height!==after.height||
      before.data.length!==after.data.length||empty.data.length!==after.data.length)
@@ -372,9 +373,11 @@ export function detectFragmentedArrival(before:TemporalFrame,after:TemporalFrame
   const centers=parts.map(p=>p.reduce((c,i)=>[c[0]+i%w/p.length,c[1]+Math.floor(i/w)/p.length],[0,0]));
   let best:TemporalGuess|null=null;
   const consider=(p:number[])=>{
-    const g=fitShape(p,w,h,added.fraction,true);
-    if(!g||g.area<32||g.length<20||g.confidence<.67||
-       !g.axis||g.axis.ratio<1.35||(accept&&!accept(g.x,g.y)))return;
+    const raw=fitShape(p,w,h,added.fraction,true);
+    if(!raw||raw.area<32||raw.length<20||raw.confidence<.67||
+       !raw.axis||raw.axis.ratio<1.35)return;
+    const g=orient?orient(raw):raw;
+    if(accept&&!accept(g.x,g.y))return;
     if(!best||g.area*g.confidence>best.area*best.confidence)best=g;
   };
   for(let i=0;i<parts.length;i++){
@@ -406,14 +409,15 @@ export class PersistentDartEvidence {
   observe(key:string,count:number,before:TemporalFrame|null,after:TemporalFrame,
     empty:TemporalFrame|null,region:Uint8Array|null,frameId:number,now:number,
     accept?:(x:number,y:number)=>boolean,
-    classify?:(g:TemporalGuess)=>string|null):TemporalGuess|null {
+    classify?:(g:TemporalGuess)=>string|null,
+    orient?:(g:TemporalGuess)=>TemporalGuess):TemporalGuess|null {
     if(key!==this.key||count!==this.count||before!==this.baseline){
       this.reset();this.key=key;this.count=count;this.baseline=before;
     }
     if(!key||count<0||count>=3||!before||!empty||!Number.isFinite(frameId)||
        frameId===this.lastId||now-this.lastAt<240)return null;
     this.lastId=frameId;this.lastAt=now;
-    const g=detectFragmentedArrival(before,after,empty,region,accept);
+    const g=detectFragmentedArrival(before,after,empty,region,accept,orient);
     const label=g?(classify?classify(g):'arrival'):null;
     if(!g||!g.axis||label===null){this.prior=null;return null;}
     const p=this.prior;
@@ -425,5 +429,45 @@ export class PersistentDartEvidence {
     p.sightings++;
     p.guess=g;
     return p.sightings>=3&&now-p.firstAt>=800?g:null;
+  }
+}
+
+/** Learn which end of a real shaft is the tip from previously accepted,
+ * high-confidence model scores on THIS camera. Flights can be narrower in
+ * the residual than the barrel, so width alone is not reliable. Only nearby
+ * samples with matching axes vote; samples from elsewhere on the board do
+ * not determine the direction. No image or calibration leaves the device. */
+export class ShaftDirectionCalibration {
+  private samples:{x:number;y:number;ux:number;uy:number}[]=[];
+  reset():void{this.samples=[];}
+  learn(g:TemporalGuess,tip:readonly number[],size=TEMPORAL_SIZE):boolean {
+    if(!g.axis||g.length<20||!Number.isFinite(tip[0])||!Number.isFinite(tip[1]))return false;
+    const x=(g.hiddenRange?.startX??g.x)*size-g.axis.x*g.length/2;
+    const y=(g.hiddenRange?.startY??g.y)*size-g.axis.y*g.length/2;
+    const dx=tip[0]*size-x,dy=tip[1]*size-y;
+    const along=dx*g.axis.x+dy*g.axis.y;
+    const cross=-dx*g.axis.y+dy*g.axis.x;
+    if(Math.abs(along)<g.length*.2||Math.abs(along)>g.length*.9+5||Math.abs(cross)>7)return false;
+    const sign=along>=0?1:-1;
+    this.samples=[...this.samples.slice(-11),{x:x/size,y:y/size,ux:g.axis.x*sign,uy:g.axis.y*sign}];
+    return true;
+  }
+  orient(g:TemporalGuess,size=TEMPORAL_SIZE):TemporalGuess {
+    if(!g.axis)return g;
+    const x=g.x-g.axis.x*g.length/(2*size),y=g.y-g.axis.y*g.length/(2*size);
+    let total=0,vote=0,used=0,closest=Infinity;
+    for(const sample of this.samples){
+      const distance=Math.hypot(x-sample.x,y-sample.y);
+      const alignment=g.axis.x*sample.ux+g.axis.y*sample.uy;
+      if(distance>.22||Math.abs(alignment)<.7)continue;
+      const weight=(1-distance/.22)*Math.abs(alignment);
+      total+=weight;vote+=Math.sign(alignment)*weight;used++;
+      closest=Math.min(closest,distance);
+    }
+    if(!total||vote>=-.65*total||(used<2&&closest>.12))return g;
+    const endX=g.x-g.axis.x*g.length/size,endY=g.y-g.axis.y*g.length/size;
+    if(endX<=0||endX>=1||endY<=0||endY>=1)return g;
+    return {...g,x:endX,y:endY,axis:{x:-g.axis.x,y:-g.axis.y,ratio:g.axis.ratio},
+      hiddenRange:undefined,obscured:true};
   }
 }
