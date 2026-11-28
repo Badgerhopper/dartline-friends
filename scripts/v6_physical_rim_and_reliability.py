@@ -559,7 +559,10 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       """      scoringVisitKey.current=msg.active?msg.key:'';
       if(old.key!==msg.key||old.active!==msg.active)visitBoundaryAt.current=Date.now();
       const acknowledgedPhoto=sceneGate.current.acknowledge(msg.key,msg.dartsRecorded);
-      if(acknowledgedPhoto)temporalDartTracker.current.prime(acknowledgedPhoto,msg.dartsRecorded);""")
+      if(acknowledgedPhoto){
+        temporalDartTracker.current.prime(acknowledgedPhoto,msg.dartsRecorded);
+        if(msg.dartsRecorded>0)visualBoardReturn.current.noteAcceptedOccupied(acknowledgedPhoto);
+      }""")
     patch(scorer,
       '        lastGoodPose.current=null;',
       '        lastGoodPose.current=null;\n        sceneGate.current.reset();\n        sceneGate.current.setRegion(null);')
@@ -630,6 +633,14 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       """          sceneGate.current.prime(ctx.key,image);
           trace('Empty reference acquired from located scan and live video');""")
 
+    # Locally registered comparisons may establish retrieval motion but
+    # never independently override a positive model tip. Only the stricter
+    # exact-image proof is eligible for the photo-only submission route.
+    patch(scorer,
+      '          fastBoardClear.current.noteVisualClear(now);',
+      """          if(visualBoardReturn.current.matchesCurrentEmpty(image,ctx.dartsRecorded))
+            fastBoardClear.current.noteVisualClear(now);
+          else fastBoardClear.current.noteRetrievalMotion();""")
     # A stale image cannot authorize an occupied-to-empty override. Require
     # the exact inference photo to still match the previously verified board.
     patch(scorer,
