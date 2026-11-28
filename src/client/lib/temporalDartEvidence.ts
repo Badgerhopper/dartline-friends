@@ -127,7 +127,7 @@ function delta(before:TemporalFrame,after:TemporalFrame,roi:Uint8Array|null=null
     bin[i]=1;changed++;
   }
   if(changed/n>0.015){
-    const residual=localColorResidual(before,after,roi,Math.max(26,threshold));
+    const residual=localColorResidual(before,after,roi,26);
     return {bin:residual.bin,fraction:residual.fraction,compensated:true};
   }
   return {bin,fraction:changed/n,compensated:false};
