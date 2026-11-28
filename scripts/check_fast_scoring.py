@@ -144,14 +144,14 @@ def verify(root: Path) -> None:
         ),
         'Fast verified removal prewarms from second dart without early submit': (
             'const prepareTakeout = autoTakeout' in hud
-            and 'darts.length>=2' in hud
+            and 'match.currentVisit?.locked===true' in hud
             and 'takeoutMonitorPrepared' in scorer
             and 'takeoutExclusive.current))' in scorer
             and 'visitContext.current.dartsRecorded===3' in scorer
         ),
         'Physical empty-board return is scoped to the same current visit': (
             'visualBoardReturn.current.startNextVisit()' in scorer
-            and 'visualBoardReturn.current.observe(image,ctx.dartsRecorded,now,true)' in scorer
+            and 'visualBoardReturn.current.observe(image,ctx.dartsRecorded,now,true,takeoutExclusive.current)' in scorer
             and 'fastBoardClear.current.noteVisualClear(now)' in scorer
             and 'pendingRemovalWitness.current.replay(fastBoardClear.current,now)' in scorer
             and 'pendingRemovalWitness.current.reset()' in scorer
@@ -192,7 +192,7 @@ def verify(root: Path) -> None:
             'mayPublishScorerTips({' in scorer
             and 'fastBoardClear.current.claim(' in scorer
             and 'runtime.inferCandidates()' in scorer
-            and "takeoutExclusive.current && ctx.dartsRecorded===3" in scorer
+            and "takeoutExclusive.current && (ctx.dartsRecorded===3 || (ctx.dartsRecorded>0 && ctx.locked))" in scorer
         ),
         'Consecutive runner errors get one bounded backend recompile': (
             'inferenceErrorRecovery.failed()' in runtime
@@ -213,7 +213,7 @@ def verify(root: Path) -> None:
             and 'scoringComparisonCanvas' not in scorer
         ),
         'Photographic takeout needs fresh located visit plus physically cleared image': (
-            'visualBoardReturn.current.matchesCurrentEmpty(image,ctx.dartsRecorded)' in scorer
+            'visualBoardReturn.current.matchesCurrentEmpty(image,ctx.dartsRecorded,takeoutExclusive.current)' in scorer
             and 'locatedVideoSource.current===video.srcObject' in scorer
             and 'ctx.key,now,true,true,decodedFrameId' in scorer
             and 'photoTakeoutConfirm.current.reset()' in scorer
@@ -262,9 +262,17 @@ def verify(root: Path) -> None:
             and 'PHYSICAL_BOARD_EDGE=RADII.boardOuter' in
               (root/'src/client/lib/physicalBoardImpact.ts').read_text(encoding='utf-8')
         ),
+        'Short takeout requires server locked visit and camera clearance': (
+            'dartCount,Date.now(),match?.currentVisit?.locked===true' in
+              (root/'src/server/scoring/session.ts').read_text(encoding='utf-8')
+            and 'locked:msg.locked===true' in scorer
+            and 'locked:match.currentVisit?.locked===true' in hud
+            and 'filled!==3 && !locked' in
+              (root/'src/server/scoring/verifiedBoardClear.ts').read_text(encoding='utf-8')
+        ),
         'Release marker and visible version match': (
-            marker == 'dartline-v6.4.10-independent-contrast-RC'
-            and 'DARTLINE v6.4.10 RC · NOT RELEASED' in hud
+            marker == 'dartline-v6.4.11-locked-visit-RC'
+            and 'DARTLINE v6.4.11 RC · NOT RELEASED' in hud
             and '<summary>Camera Diagnostics' in hud
             and 'No scorer trace received' in hud
             and 'Context ' in scorer
@@ -299,7 +307,7 @@ def verify(root: Path) -> None:
               (root/'src/client/lib/rapidVisualScoring.ts').read_text(encoding='utf-8')
             and 'Math.min(vision.settings.tipThreshold,.30)' in scorer
             and 'frame===confirmedModelFrame.current' in scorer
-            and 'const retrieving=msg.active && msg.dartsRecorded===3 && requestedTakeout.current' in scorer
+            and 'const retrieving=msg.active && (msg.dartsRecorded===3 || (msg.dartsRecorded>0 && msg.locked===true)) && requestedTakeout.current' in scorer
             and 'fastBoardClear.current.invalidatePhotoClear()' in scorer
             and 'capturedAt<Math.max(visitBoundaryAt.current,dartCountBoundaryAt.current)' in scorer
             and 'photoCapturedAt' in runtime
