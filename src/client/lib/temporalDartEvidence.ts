@@ -128,9 +128,9 @@ function delta(before:TemporalFrame,after:TemporalFrame,roi:Uint8Array|null=null
   }
   if(changed/n>0.015){
     const residual=localColorResidual(before,after,roi,Math.max(26,threshold));
-    return {bin:residual.bin,fraction:residual.fraction};
+    return {bin:residual.bin,fraction:residual.fraction,compensated:true};
   }
-  return {bin,fraction:changed/n};
+  return {bin,fraction:changed/n,compensated:false};
 }
 function components(mask:Uint8Array,w:number,h:number):number[][] {
   const seen=new Uint8Array(mask.length),stack:number[]=[],out:number[][]=[];
@@ -296,7 +296,7 @@ export class TemporalDartTracker {
     // board. A coherent moving component, not ten arbitrary pixels, is
     // what should prevent a settled throw from being evaluated.
     const coherentMotion=motion>0.025 || (motion>0.00015 &&
-      components(moving.bin,frame.width,frame.height).some(p=>p.length>=26));
+      components(moving.bin,frame.width,frame.height).some(p=>p.length>=(moving.compensated?26:16)));
     // Even a narrow new shaft changes much less than 1% of 256px pixels.
     // 1.2% incorrectly marked the actual arrival as a quiet frame.
     this.quiet=coherentMotion?0:this.quiet+1;
