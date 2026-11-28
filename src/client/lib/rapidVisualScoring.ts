@@ -229,3 +229,47 @@ export class ScoringSceneGate {
     return true;
   }
 }
+
+/** A small, clearly separated visible dart may contribute far fewer pixels
+ * than a whole-board motion threshold requires. Verify its LOCAL foreground
+ * against the last acknowledged photo, then allow the independently
+ * confirmed model to report it. Never use this for guesses or old tips. */
+export function localTipArrival(before:TemporalFrame|null,after:TemporalFrame|null,
+  tips:readonly BoardTip[],known:readonly {x:number;y:number}[],
+  project:(tip:BoardTip)=>readonly number[]|null):boolean {
+  if(!before||!after||before.width!==after.width||before.height!==after.height||
+    before.data.length!==after.data.length)return false;
+  const w=after.width,h=after.height;
+  const fresh=tips.filter(t=>!t.estimate&&t.confidence>=.55&&
+    known.every(k=>Math.hypot(k.x-t.x,k.y-t.y)>30000));
+  if(!fresh.length)return false;
+  const residual=localColorResidual(before,after,null,24,1);
+  if(residual.fraction>.06)return false;
+  return fresh.some(t=>{
+    const p=project(t);
+    if(!p||p[0]<0||p[0]>1||p[1]<0||p[1]>1)return false;
+    const cx=Math.round(p[0]*w),cy=Math.round(p[1]*h);
+    // Require an actual connected foreground patch in the vicinity of the
+    // tip, not a larger changed object somewhere else on the dartboard.
+    const mask=new Uint8Array(w*h),stack:number[]=[];
+    for(let y=Math.max(0,cy-20);y<Math.min(h,cy+21);y++)
+      for(let x=Math.max(0,cx-20);x<Math.min(w,cx+21);x++){
+        const i=y*w+x;if(residual.bin[i])mask[i]=1;
+      }
+    for(let y=Math.max(0,cy-20);y<Math.min(h,cy+21);y++)
+      for(let x=Math.max(0,cx-20);x<Math.min(w,cx+21);x++){
+        const i=y*w+x;if(!mask[i])continue;
+        let size=0;mask[i]=0;stack.push(i);
+        while(stack.length){
+          const j=stack.pop()!;size++;
+          if(size>=12)return true;
+          for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+            const xx=j%w+dx,yy=Math.floor(j/w)+dy;
+            if(xx<0||xx>=w||yy<0||yy>=h)continue;
+            const k=yy*w+xx;if(mask[k]){mask[k]=0;stack.push(k);}
+          }
+        }
+      }
+    return false;
+  });
+}
