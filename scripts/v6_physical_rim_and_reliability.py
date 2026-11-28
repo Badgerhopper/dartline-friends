@@ -1046,7 +1046,7 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
     # A new model interpretation of that impact cannot fill another slot.
     patch(scorer,
       'ScoringSceneGate, localTipArrival, RAPID_RECOVERY_POLL_MS,',
-      'ScoringSceneGate, DartArrivalPermit, localTipArrival, RAPID_RECOVERY_POLL_MS,')
+      'ScoringSceneGate, DartArrivalPermit, arrivalTipSupport, localTipArrival, RAPID_RECOVERY_POLL_MS,')
     patch(scorer,
       '  const sceneGate=useRef(new ScoringSceneGate());',
       '  const sceneGate=useRef(new ScoringSceneGate());\n  const arrivalPermit=useRef(new DartArrivalPermit());')
@@ -1079,7 +1079,10 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       const when=Date.now();
       // Keep the strongest genuinely new confirmed model point, never
       // publish a batch of possible interpretations of a single impact.
-      const chosen=arrivalPermit.current.choose(tips,acknowledgedTips.current);
+      const support=inverse && runtime && !estimated?
+        arrivalTipSupport(arrivalPermit.current.beforePhoto??sceneGate.current.acceptedPhoto,photo,
+          t=>boardToNormalized([t.x,t.y],inverse,sliderValueToLensK1(runtime.lensCalibration))):undefined;
+      const chosen=arrivalPermit.current.choose(tips,acknowledgedTips.current,support);
       if(!chosen || (estimated && !verifiedEstimate) ||
          (!estimated && chosen.confidence<.50 && !local) ||
          (!estimated && boardImpactRegion(chosen.x,chosen.y)==='miss' && chosen.confidence<.80 && !local))return;
