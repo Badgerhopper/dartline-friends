@@ -246,7 +246,7 @@ export function localTipArrival(before:TemporalFrame|null,after:TemporalFrame|nu
   const fresh=tips.filter(t=>!t.estimate&&t.confidence>=minimumConfidence&&
     known.every(k=>Math.hypot(k.x-t.x,k.y-t.y)>30000));
   if(!fresh.length)return false;
-  const residual=localColorResidual(before,after,null,24,1);
+  const residual=localColorResidual(before,after,null,24,1,true);
   if(residual.fraction>.06)return false;
   return fresh.some(t=>{
     const p=project(t);
@@ -326,8 +326,13 @@ export class DartArrivalPermit {
     if(this.permitAt&&now-this.permitAt>4500){
       this.permitAt=0;this.claimed=null;this.before=null;this.persistent=false;
     }
-    const change=localColorResidual(before,frame,region,26,2);
-    if(change.fraction>.022||change.largest>280){
+    const strict=localColorResidual(before,frame,region,26,2);
+    // The original broad-motion veto still applies. Only recover a
+    // coherent faint edge if the strict comparison found no impact.
+    const faint=strict.largest<26 && strict.fraction<=.022
+      ?localColorResidual(before,frame,region,26,2,true):strict;
+    const change=faint.fraction<=.022&&faint.largest<=280?faint:strict;
+    if(strict.fraction>.022||strict.largest>280){
       this.began=0;this.peak=0;this.blockedUntil=now+700;
       if(!this.claimed){this.permitAt=0;this.before=null;this.persistent=false;}
       return;
@@ -344,7 +349,7 @@ export class DartArrivalPermit {
     }
     if(this.began&&now-this.lastChange>=280){
       if(!this.permitAt&&!this.claimed&&this.peak>=26&&this.before){
-        const lasting=localColorResidual(this.before,frame,region,26,2);
+        const lasting=localColorResidual(this.before,frame,region,26,2,true);
         if(lasting.fraction<.06){
           this.permitAt=now;
           this.persistent=lasting.largest>=24;
@@ -362,8 +367,8 @@ export class DartArrivalPermit {
     project:(tip:BoardTip)=>readonly number[]|null):boolean {
     this.acknowledge(key,count);
     if(!key||count>=3||!before||!photo||this.claimed||this.began||
-       now<this.blockedUntil||tip.estimate||tip.confidence<.80||
-       !localTipArrival(before,photo,[tip],known,project,.80)){
+       now<this.blockedUntil||tip.estimate||tip.confidence<.65||
+       !localTipArrival(before,photo,[tip],known,project,.65)){
       this.recovery=null;return false;
     }
     const prior=this.recovery;
@@ -434,7 +439,7 @@ export class DartArrivalPermit {
 export function arrivalTipSupport(before:TemporalFrame|null,photo:TemporalFrame|null,
   project:(tip:BoardTip)=>readonly number[]|null):(tip:BoardTip)=>number {
   if(!before||!photo||before.width!==photo.width||before.height!==photo.height)return ()=>0;
-  const d=localColorResidual(before,photo,null,24,1),w=photo.width,h=photo.height;
+  const d=localColorResidual(before,photo,null,24,1,true),w=photo.width,h=photo.height;
   if(d.fraction>.06)return ()=>0;
   return tip=>{
     const p=project(tip);
