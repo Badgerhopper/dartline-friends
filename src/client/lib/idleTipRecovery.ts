@@ -62,6 +62,8 @@ function representative(candidate: Candidate): BoardTip {
  * a long gap removes it.
  */
 export class IdleTipRecovery {
+  constructor(private readonly separationMs=IDLE_RECOVERY_MIN_SEPARATION_MS,
+    private readonly retryMs=1100,private readonly minimumConfidence=IDLE_RECOVERY_MIN_CONFIDENCE){}
   private candidates: Candidate[] = [];
   private lastScanAt = 0;
   private lastRetryAt = 0;
@@ -79,7 +81,7 @@ export class IdleTipRecovery {
    * count guard still decide whether this observation is a new dart. */
   retryConfirmed(now:number):BoardTip[] {
     if(!Number.isFinite(now)||now-this.lastScanAt>100||
-       now-this.lastRetryAt<1100)return [];
+       now-this.lastRetryAt<this.retryMs)return [];
     const confirmed=this.candidates.filter(c=>c.emitted&&c.missedFrames===0);
     if(!confirmed.length)return [];
     this.lastRetryAt=now;
@@ -89,10 +91,10 @@ export class IdleTipRecovery {
   observe(tips: readonly BoardTip[], now: number): BoardTip[] {
     if (!Number.isFinite(now) || now <= 0) return [];
     // Never count two callbacks or stale frames as independent evidence.
-    if (this.lastScanAt && now - this.lastScanAt < IDLE_RECOVERY_MIN_SEPARATION_MS) return [];
+    if (this.lastScanAt && now - this.lastScanAt < this.separationMs) return [];
     this.lastScanAt = now;
 
-    const eligible = tips.filter(valid);
+    const eligible = tips.filter(t=>valid(t)&&t.confidence>=this.minimumConfidence);
     const prior = this.candidates.filter(c =>
       now >= c.lastSeen && now - c.lastSeen <= IDLE_RECOVERY_MAX_GAP_MS
     );
