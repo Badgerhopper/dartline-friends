@@ -1066,7 +1066,7 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       '        if(confirmed && !sceneGate.current.hasPendingReport(now)){',
       """        if(confirmed && !sceneGate.current.hasPendingReport(now) &&
            arrivalPermit.current.available(ctx.key,ctx.dartsRecorded,now) &&
-           arrivalPermit.current.age(now)>=1200 && !arrivalPermit.current.pending){""")
+           arrivalPermit.current.age(now)>=1200 && arrivalPermit.current.hasPersistentForeground && !arrivalPermit.current.pending){""")
     patch(scorer,
       """      const verifiedEstimate=estimated && deferredEstimate.current?.key===ctx.key &&
         deferredEstimate.current.count===ctx.dartsRecorded &&
@@ -1084,7 +1084,8 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       // publish a batch of possible interpretations of a single impact.
       const chosen=arrivalPermit.current.choose(tips,acknowledgedTips.current);
       if(!chosen || (estimated && !verifiedEstimate) ||
-         (!estimated && chosen.confidence<.50 && !local))return;
+         (!estimated && chosen.confidence<.50 && !local) ||
+         (!estimated && boardImpactRegion(chosen.x,chosen.y)==='miss' && chosen.confidence<.80 && !local))return;
       tips=[chosen];
       if(!photo || !sceneGate.current.allow(ctx.key,ctx.dartsRecorded,tips,photo,when,true) ||
          !arrivalPermit.current.reserve(ctx.key,ctx.dartsRecorded,when,chosen)){""")
@@ -1101,7 +1102,7 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       'addEstimatedTip(deviceId:string,tip:BoardTip,key:string,expectedCount:number,estimated=true):boolean {')
     patch(session,
       '       tip.confidence<.67||tip.confidence>1||',
-      '       tip.confidence<(estimated?.67:.30)||tip.confidence>1||')
+      '       tip.confidence<(estimated ? .67 : .30)||tip.confidence>1||')
     patch(session,
       'winningConfidence:tip.confidence,estimated:true},',
       'winningConfidence:tip.confidence,estimated},')
