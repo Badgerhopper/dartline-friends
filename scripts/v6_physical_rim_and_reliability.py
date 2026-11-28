@@ -1416,6 +1416,7 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
              acknowledgedTips.current,p=>boardToNormalized([p.x,p.y],inverse,
                sliderValueToLensK1(runtime.lensCalibration)),.30))));""",
       """      const current=observed.tips.filter(t=>boardImpactRegion(t.x,t.y)!=='outside' && t.confidence>=.30);""")
+    patch(scorer, '      const inverse=invertMatrix3x3(observed.homography);\n', '')
     # Only a plausible new raw tip may defer contrast rescues. Old tip
     # jitter and unsupported low-confidence predictions cannot starve them.
     patch(scorer,
