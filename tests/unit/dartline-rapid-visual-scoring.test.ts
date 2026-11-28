@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {boardImageChangedFraction,sameTipSet,VisualScoringDeduper,
-  RapidVisualRecovery,ScoringSceneGate,DartArrivalPermit,localTipArrival,VISUAL_DUPLICATE_RETRY_MS} from '../../src/client/lib/rapidVisualScoring';
+  RapidVisualRecovery,ScoringSceneGate,DartArrivalPermit,arrivalTipSupport,localTipArrival,VISUAL_DUPLICATE_RETRY_MS} from '../../src/client/lib/rapidVisualScoring';
 import {IdleTipRecovery, IDLE_RECOVERY_MIN_SEPARATION_MS} from '../../src/client/lib/idleTipRecovery';
 import type {TemporalFrame} from '../../src/client/lib/temporalDartEvidence';
 import type {BoardTip} from '../../src/shared/vision/types';
@@ -311,4 +311,18 @@ it('recovers a thin visible arrival only with distinct corroborating model photo
  permit.acknowledge('v',2);
  expect(permit.recoverLocatedArrival('v',2,2400,b,clone,tip(700000),[t],project)).toBe(false);
  expect(permit.available('v',2,2400)).toBe(false);
+});
+
+it('prefers the physical arrival over a more confident unsupported prediction',()=>{
+ const gate=new DartArrivalPermit(),before=board(),after=board();
+ shaft(after,80,100);
+ const real={...tip(600000),confidence:.82},phantom={...tip(700000),confidence:.94};
+ const support=arrivalTipSupport(before,after,t=>t.x===real.x?[.35,.39]:[.80,.80]);
+ expect(gate.choose([phantom,real],[],support)).toEqual(real);
+});
+it('assigns close existing identities before selecting a new dart',()=>{
+ const gate=new DartArrivalPermit(),a=tip(500000),b=tip(515000),c=tip(700000);
+ // The first old dart can match either detection, the second only one.
+ // A globally optimal assignment retains both before choosing c.
+ expect(gate.choose([tip(507000),tip(488000),c],[a,b])).toEqual(c);
 });
