@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {detectTemporalDart,TemporalDartTracker,extrapolateOccludedTip,type TemporalFrame,type TemporalGuess} from '../../src/client/lib/temporalDartEvidence';
+import {detectTemporalDart,localColorResidual,TemporalDartTracker,extrapolateOccludedTip,type TemporalFrame,type TemporalGuess} from '../../src/client/lib/temporalDartEvidence';
 const W=256,H=256;
 function blank(value=90):TemporalFrame {
   const data=new Uint8Array(W*H*4);
@@ -155,5 +155,24 @@ describe('on-phone temporal shaft detector, independent of neural network',()=>{
  });
  it('rejects an invalid frame and never accesses out-of-range pixels',()=>{
    expect(detectTemporalDart(blank(),{width:30,height:30,data:new Uint8Array(25)})).toBeNull();
+ });
+});
+
+describe('local registration of real-camera-like patterned scenes',()=>{
+ it('separates a moving board texture from a newly arrived flight',()=>{
+   const a=blank(),b=blank(),full=blank();
+   const texture=(f:TemporalFrame,shift:number)=>{
+     for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+       const k=(y*W+x)*4,v=((Math.floor((x+shift)/11)+Math.floor(y/13))%2)?160:45;
+       f.data[k]=v;f.data[k+1]=v;f.data[k+2]=v;
+     }
+   };
+   texture(a,0);texture(b,2);texture(full,2);
+   for(let y=100;y<108;y++)for(let x=110;x<120;x++){
+     const k=(y*W+x)*4;full.data[k]=30;full.data[k+1]=200;full.data[k+2]=80;
+   }
+   expect(localColorResidual(a,b).largest).toBeLessThan(26);
+   expect(localColorResidual(a,full).largest).toBeGreaterThanOrEqual(26);
+   expect(localColorResidual(full,b).fraction).toBeLessThan(.025);
  });
 });
