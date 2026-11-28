@@ -1119,6 +1119,37 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       session.addEstimatedTip(client.deviceId,tips[0],g.visitKey,g.expectedCount,false);
     }else session.addGuardedTips(client.deviceId,tips,g.visitKey,g.expectedCount);""")
 
+    # Do not reuse an inference captured before the previous score was
+    # acknowledged. A later callback from the old physical scene may
+    # carry a completely different tip prediction.
+    patch(scorer,
+      '  const visitBoundaryAt=useRef(0);',
+      '  const visitBoundaryAt=useRef(0);\n  const dartCountBoundaryAt=useRef(0);')
+    patch(scorer,
+      '      arrivalPermit.current.acknowledge(msg.key,msg.dartsRecorded);',
+      """      if(old.key!==msg.key||old.dartsRecorded!==msg.dartsRecorded||old.active!==msg.active){
+        dartCountBoundaryAt.current=Date.now();
+      }
+      arrivalPermit.current.acknowledge(msg.key,msg.dartsRecorded);""")
+    patch(scorer,
+      '      if(!capturedAt||capturedAt<visitBoundaryAt.current){',
+      '      if(!capturedAt||capturedAt<Math.max(visitBoundaryAt.current,dartCountBoundaryAt.current)){')
+    # A shaft-only miss is not reliable if its inferred tip could lie in
+    # a scoring bed. Let a model-confirmed zero score normally; otherwise
+    # keep ambiguous zero-point guesses editable rather than adding one.
+    patch(scorer,
+      """          if(hit){
+            deferredEstimate.current={key:ctx.key,count:ctx.dartsRecorded,at:now,photo:image,""",
+      """          if(hit && hit.label==='miss' &&
+             (!strongNewPhysicalMiss(hit.x,hit.y,confirmed) || confirmed.confidence<.86)){
+            if(window.parent!==window)
+              window.parent.postMessage({type:'dartline:temporal-guess',visitKey:ctx.key,
+                x:hit.x,y:hit.y,label:hit.label,confidence:confirmed.confidence,obscured:true},window.location.origin);
+            return;
+          }
+          if(hit){
+            deferredEstimate.current={key:ctx.key,count:ctx.dartsRecorded,at:now,photo:image,""")
+
     (root/'src/client/public/dartline-build.txt').write_text(
       'dartline-v6.4.6-one-arrival-one-score-RC\n',
       encoding='utf-8')
