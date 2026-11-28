@@ -301,15 +301,16 @@ export class DartArrivalPermit {
   private before:TemporalFrame|null=null;
   private claimed:BoardTip|null=null;
   private persistent=false;
+  private recovery:{tip:BoardTip;photo:TemporalFrame;at:number}|null=null;
   reset():void {
     this.key='';this.count=0;this.previous=null;this.earlier=null;
     this.frameId=-1;this.sampleAt=0;this.lastChange=0;this.began=0;
-    this.peak=0;this.blockedUntil=0;this.permitAt=0;this.before=null;this.claimed=null;this.persistent=false;
+    this.peak=0;this.blockedUntil=0;this.permitAt=0;this.before=null;this.claimed=null;this.persistent=false;this.recovery=null;
   }
   acknowledge(key:string,count:number):void {
     if(key!==this.key||count<this.count){this.reset();this.key=key;this.count=count;return;}
     if(count>this.count){
-      this.permitAt=0;this.claimed=null;this.began=0;this.peak=0;this.before=null;this.persistent=false;
+      this.permitAt=0;this.claimed=null;this.began=0;this.peak=0;this.before=null;this.persistent=false;this.recovery=null;
       this.count=count;this.earlier=this.previous;
       this.blockedUntil=Math.max(this.blockedUntil,this.sampleAt+300);
     }
@@ -362,7 +363,15 @@ export class DartArrivalPermit {
     this.acknowledge(key,count);
     if(!key||count>=3||!before||!photo||this.claimed||this.began||
        now<this.blockedUntil||tip.estimate||tip.confidence<.80||
-       !localTipArrival(before,photo,[tip],known,project,.80))return false;
+       !localTipArrival(before,photo,[tip],known,project,.80)){
+      this.recovery=null;return false;
+    }
+    const prior=this.recovery;
+    if(!prior||now-prior.at>2200||Math.hypot(prior.tip.x-tip.x,prior.tip.y-tip.y)>14500){
+      this.recovery={tip,photo,at:now};return false;
+    }
+    if(prior.photo===photo||now-prior.at<250)return false;
+    this.recovery=null;
     // A stable tip near an already recorded point is not an independent
     // event. Close hits still require the actual impact witness.
     this.before=before;this.permitAt=now;this.persistent=true;
