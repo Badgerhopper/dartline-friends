@@ -1,4 +1,4 @@
-import { detectTemporalDart, type TemporalFrame } from './temporalDartEvidence';
+import { detectTemporalDart, localColorResidual, type TemporalFrame } from './temporalDartEvidence';
 
 /** Independent, local physical evidence that the dartboard returned to its
  * pre-throw appearance. Does not depend on AI seeing the dart tip or on a
@@ -15,7 +15,7 @@ function median(a:number[]):number {
   a.sort((x,y)=>x-y);
   return a[a.length>>1]||0;
 }
-function difference(a:TemporalFrame,b:TemporalFrame,roi:Uint8Array|null=null):number {
+function difference(a:TemporalFrame,b:TemporalFrame,roi:Uint8Array|null=null,tolerant=false):number {
   if(a.width!==b.width||a.height!==b.height||
      a.data.length!==b.data.length)return 1;
   const n=a.width*a.height;
@@ -48,6 +48,11 @@ function difference(a:TemporalFrame,b:TemporalFrame,roi:Uint8Array|null=null):nu
     total++;
   }
   if(!total)return 1;
+  if(tolerant && changed/total>0.015){
+    const residual=localColorResidual(a,b,roi);
+    if(residual.fraction>0.025)return residual.fraction;
+    return residual.largest>=26?Math.max(residual.fraction,BOARD_RETURN_MIN_CHANGED):0;
+  }
   // A real camera has scattered compression/sensor speckles. The old
   // comparison rejected an otherwise identical 256px board after only
   // 43 noisy pixels. Ignore isolated speckles ONLY in a low-change scene;
@@ -159,7 +164,7 @@ export class VisualBoardReturn {
     }
     if(this.emptyScan && now-this.emptyScanAt>=250 &&
        now-this.emptyScanAt<=5000 &&
-       difference(this.emptyScan,frame,this.roi)<=0.008){
+       difference(this.emptyScan,frame,this.roi,true)<=0.008){
       this.empty=frame;this.emptyScan=null;this.emptyScanAt=0;return true;
     }
     if(!this.emptyScan||now-this.emptyScanAt>=250){
@@ -183,7 +188,7 @@ export class VisualBoardReturn {
       return false;
     }
     if(count!==3||!this.occupiedPhoto)return false;
-    const changed=difference(this.occupiedPhoto,frame,this.roi);
+    const changed=difference(this.occupiedPhoto,frame,this.roi,true);
     // A moved/covered camera or an unchanged occupied board is not removal.
     if(changed<BOARD_RETURN_MIN_CHANGED||changed>=0.14){
       this.removalCandidate=null;this.removalCandidateAt=0;this.verifiedReturn=null;return false;
@@ -195,7 +200,7 @@ export class VisualBoardReturn {
     }
     if(this.removalCandidate && now-this.removalCandidateAt>=250 &&
        now-this.removalCandidateAt<=3000 &&
-       difference(this.removalCandidate,frame,this.roi)<=0.008){
+       difference(this.removalCandidate,frame,this.roi,true)<=0.008){
       this.verifiedReturn=frame;
       return true;
     }
@@ -215,7 +220,7 @@ export class VisualBoardReturn {
   finishInitialReference(frame:TemporalFrame,now:number):boolean {
     if(this.empty||!this.emptyScan||now-this.emptyScanAt<300||
        now-this.emptyScanAt>1800||frame.width!==256||frame.height!==256)return false;
-    if(difference(this.emptyScan,frame,this.roi)>BOARD_RETURN_MAX_EMPTY_CHANGED)return false;
+    if(difference(this.emptyScan,frame,this.roi,true)>BOARD_RETURN_MAX_EMPTY_CHANGED)return false;
     this.empty=frame;this.emptyScan=null;this.emptyScanAt=0;return true;
   }
   observe(frame:TemporalFrame,recordedDarts:number,now:number,requireLocatedReference=false):boolean {
@@ -236,7 +241,7 @@ export class VisualBoardReturn {
       return false;
     }
     if(!this.empty)return false;
-    const changed=difference(this.empty,frame,this.roi);
+    const changed=difference(this.empty,frame,this.roi,requireLocatedReference);
     this.lastComparison=changed;
     if(this.confirmed){
       if(changed<=BOARD_RETURN_MAX_EMPTY_CHANGED && recordedDarts===3)return false;
@@ -261,6 +266,14 @@ export class VisualBoardReturn {
       this.confirmed=true;return true;
     }
     return false;
+  }
+  /** The scene gate has independently accepted a positive model batch
+   * and the server acknowledged it. Retain the occupied checkpoint even
+   * if a large camera shift made the earlier raw comparison unusable. */
+  noteAcceptedOccupied(frame:TemporalFrame):void {
+    if(this.empty && difference(this.empty,frame,this.roi,true)>=BOARD_RETURN_MIN_CHANGED){
+      this.occupied=true;this.occupiedPhoto=frame;
+    }
   }
   /** Strong proof is tied to THIS photo, not just a prior confirmed event.
    * A moved camera, new dart or hand in the frame cannot reuse old proof. */
