@@ -387,7 +387,8 @@ export class DartArrivalPermit {
   get hasPersistentForeground():boolean{return this.persistent;}
   /** Match existing tips one-to-one before selecting a single new score.
    * Never promote the remaining candidates from this event on a later scan. */
-  choose(tips:readonly BoardTip[],known:readonly {x:number;y:number}[]):BoardTip|null {
+  choose(tips:readonly BoardTip[],known:readonly {x:number;y:number}[],
+    support?:(tip:BoardTip)=>number):BoardTip|null {
     if(this.claimed){
       return tips.find(t=>Boolean(t.estimate)===Boolean(this.claimed!.estimate)&&
         Math.hypot(t.x-this.claimed!.x,t.y-this.claimed!.y)<14500)??null;
@@ -402,7 +403,10 @@ export class DartArrivalPermit {
       }
       if(index>=0)unmatched.splice(index,1);
     }
-    return unmatched.sort((a,b)=>b.confidence-a.confidence)[0]??null;
+    return unmatched.sort((a,b)=>{
+      const score=(t:BoardTip)=>t.confidence+(support?Math.min(.35,support(t)*.35):0);
+      return score(b)-score(a);
+    })[0]??null;
   }
   reserve(key:string,count:number,now:number,tip:BoardTip):boolean {
     if(!this.available(key,count,now))return false;
@@ -410,4 +414,26 @@ export class DartArrivalPermit {
       Math.hypot(tip.x-this.claimed.x,tip.y-this.claimed.y)<14500;
     this.claimed={...tip};return true;
   }
+}
+
+/** Rank competing tips by the actual newly arrived foreground near their
+ * projected points. Confidence alone can prefer a reflection or old flight.
+ * Do not impose a whole-board pixel threshold on a close or thin shaft. */
+export function arrivalTipSupport(before:TemporalFrame|null,photo:TemporalFrame|null,
+  project:(tip:BoardTip)=>readonly number[]|null):(tip:BoardTip)=>number {
+  if(!before||!photo||before.width!==photo.width||before.height!==photo.height)return ()=>0;
+  const d=localColorResidual(before,photo,null,24,1),w=photo.width,h=photo.height;
+  if(d.fraction>.06)return ()=>0;
+  return tip=>{
+    const p=project(tip);
+    if(!p)return 0;
+    const cx=p[0]*w,cy=p[1]*h;
+    let weighted=0;
+    for(let y=Math.max(0,Math.floor(cy-12));y<Math.min(h,Math.ceil(cy+13));y++)
+      for(let x=Math.max(0,Math.floor(cx-12));x<Math.min(w,Math.ceil(cx+13));x++){
+        const r=Math.hypot(x-cx,y-cy);
+        if(r<=12&&d.bin[y*w+x])weighted+=1-r/12;
+      }
+    return Math.min(1,weighted/10);
+  };
 }
