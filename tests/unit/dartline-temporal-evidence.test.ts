@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {detectTemporalDart,detectFragmentedArrival,PersistentDartEvidence,ShaftDirectionCalibration,localColorResidual,TemporalDartTracker,extrapolateOccludedTip,type TemporalFrame,type TemporalGuess} from '../../src/client/lib/temporalDartEvidence';
+import {detectTemporalDart,detectFragmentedArrival,PersistentDartEvidence,ShaftDirectionCalibration,enhanceDarkDartPixels,localColorResidual,TemporalDartTracker,extrapolateOccludedTip,type TemporalFrame,type TemporalGuess} from '../../src/client/lib/temporalDartEvidence';
 const W=256,H=256;
 function blank(value=90):TemporalFrame {
   const data=new Uint8Array(W*H*4);
@@ -246,4 +246,39 @@ it('recovers a shaft that flickers across frames using current-supported consens
  expect(observe(full,4)).toBeNull();
  expect(observe(full,5)).not.toBeNull();
  expect(observe(empty,6)).toBeNull();
+});
+
+describe('dark-bed contrast regression',()=>{
+ it('retains a faint dark shaft edge while the old absolute threshold rejects it',()=>{
+   const empty=blank(35),full=blank(35);
+   for(let x=58;x<123;x++)dot(full,x,91,1,53);
+   for(let x=113;x<125;x++)dot(full,x,91,4,53);
+   expect(localColorResidual(empty,full,null,26,2).largest).toBe(0);
+   const recovered=localColorResidual(empty,full,null,26,2,true);
+   expect(recovered.largest).toBeGreaterThanOrEqual(26);
+   expect(detectFragmentedArrival(empty,full,empty,null)).not.toBeNull();
+ });
+ it('ignores dark noise, exposure shifts and unchanged dark pixels',()=>{
+   const empty=blank(35),noisy=blank(42);
+   for(let i=0;i<W*H;i++){
+     const k=i*4;
+     noisy.data[k]+=i%5-2;noisy.data[k+1]+=i%3-1;
+   }
+   expect(localColorResidual(empty,noisy,null,26,2,true).largest).toBe(0);
+   expect(localColorResidual(noisy,noisy,null,26,2,true).largest).toBe(0);
+ });
+ it('does not lower the threshold on a cream bed',()=>{
+   const cream=blank(170),low=blank(170),full=blank(170);
+   for(let x=58;x<123;x++){dot(low,x,91,1,188);dot(full,x,91,1,70);}
+   expect(localColorResidual(cream,low,null,26,2,true).largest).toBe(0);
+   expect(localColorResidual(cream,full,null,26,2,true).bin)
+     .toEqual(localColorResidual(cream,full,null,26,2).bin);
+ });
+ it('enhances dark detail while preserving light pixels, alpha and geometry',()=>{
+   const pixels=new Uint8ClampedArray([30,30,30,255,48,48,48,255,185,185,185,255]);
+   enhanceDarkDartPixels(pixels,3,1);
+   expect(pixels[4]-pixels[0]).toBeGreaterThan(18);
+   expect([...pixels.slice(8)]).toEqual([185,185,185,255]);
+   expect(pixels[3]).toBe(255);expect(pixels[7]).toBe(255);
+ });
 });
