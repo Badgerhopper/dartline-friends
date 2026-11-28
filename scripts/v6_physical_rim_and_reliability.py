@@ -1340,7 +1340,7 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       )}""")
     # Every estimate belongs to a specific scoreboard slot, not just visit.
     scorerSource=scorer.read_text(encoding='utf-8')
-    scorerSource=scorerSource.replace("visitKey:ctx.key,x:hit.x,y:hit.y,label:hit.label,","visitKey:ctx.key,slot:ctx.dartsRecorded,x:hit.x,y:hit.y,label:hit.label,")
+    scorerSource=scorerSource.replace("type:'dartline:temporal-guess',visitKey:ctx.key,","type:'dartline:temporal-guess',visitKey:ctx.key,slot:ctx.dartsRecorded,")
     scorerSource=scorerSource.replace("type:'dartline:temporal-guess', visitKey:ctx.key,","type:'dartline:temporal-guess', visitKey:ctx.key,slot:ctx.dartsRecorded,")
     scorer.write_text(scorerSource,encoding='utf-8')
     # A bad head of the impact queue must not block a confirmed later
@@ -1372,6 +1372,13 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       '        recoveryStats.current.completed%3===2;',
       '        arrivalPermit.current.bufferedCount>0 && recoveryStats.current.completed%4===3;')
 
+    patch(scorer,
+      '            t=>boardToNormalized([t.x,t.y],inverse,sliderValueToLensK1(runtime.lensCalibration))));',
+      '            t=>boardToNormalized([t.x,t.y],inverse,sliderValueToLensK1(runtime.lensCalibration)),true));')
+    patch(scorer,
+      '      if(!frame?.result||frame===confirmedModelFrame.current)return;',
+      """      if(!frame?.result||frame===confirmedModelFrame.current||
+        !frame.photoCapturedAt||frame.photoCapturedAt<Math.max(visitBoundaryAt.current,dartCountBoundaryAt.current))return;""")
     (root/'src/client/public/dartline-build.txt').write_text(
       'dartline-v6.4.9-bounded-recovery-RC\n',
       encoding='utf-8')
