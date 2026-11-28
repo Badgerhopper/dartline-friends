@@ -565,8 +565,16 @@ export function enhanceDarkDartPixels(data:Uint8ClampedArray,width:number,height
   for(let i=0;i<n;i++){
     const l=light[i];if(l>=110||l<4)continue;
     const x=i%width,y=Math.floor(i/width);
-    const local=(light[y*width+Math.max(0,x-1)]+light[y*width+Math.min(width-1,x+1)]+
-      light[Math.max(0,y-1)*width+x]+light[Math.min(height-1,y+1)*width+x])/4;
+    // Do not let a neighboring cream bed flatten a faint shaft on a
+    // black bed. Sharpen only within the local shadow-luminance range.
+    let localSum=l,localCount=1;
+    const left=light[y*width+Math.max(0,x-1)],right=light[y*width+Math.min(width-1,x+1)];
+    const top=light[Math.max(0,y-1)*width+x],bottom=light[Math.min(height-1,y+1)*width+x];
+    if(left<110&&Math.abs(left-l)<=45){localSum+=left;localCount++;}
+    if(right<110&&Math.abs(right-l)<=45){localSum+=right;localCount++;}
+    if(top<110&&Math.abs(top-l)<=45){localSum+=top;localCount++;}
+    if(bottom<110&&Math.abs(bottom-l)<=45){localSum+=bottom;localCount++;}
+    const local=localSum/localCount;
     // Smooth bounded shadow expansion; unsharp mask limited to 9 levels.
     const lift=.55*l*(1-l/110);
     const edge=Math.max(-9,Math.min(9,(l-local)*.55))*(1-l/110);
