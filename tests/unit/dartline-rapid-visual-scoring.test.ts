@@ -233,3 +233,18 @@ describe('fast local confirmation for small unobstructed darts',()=>{
    expect(localTipArrival(after,after,[t],[],project)).toBe(false);
  });
 });
+
+it('admits a weak neural tip only with independent local foreground proof',()=>{
+ const before=board(),after=board();
+ for(let y=121;y<125;y++)for(let x=120;x<126;x++){
+   const k=(y*W+x)*4;after.data[k]=240;after.data[k+1]=200;after.data[k+2]=50;
+ }
+ const t={...tip(600000),confidence:.34};
+ expect(localTipArrival(before,after,[t],[],()=>[.48,.48])).toBe(false);
+ expect(localTipArrival(before,after,[t],[],()=>[.48,.48],.30)).toBe(true);
+ expect(localTipArrival(after,after,[t],[],()=>[.48,.48],.30)).toBe(false);
+ const model=new IdleTipRecovery(250,350,.30);
+ expect(model.observe([t],1000)).toEqual([]);
+ expect(model.observe([t],1400)).toEqual([]);
+ expect(model.observe([t],1800)).toHaveLength(1);
+});
