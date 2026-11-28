@@ -250,7 +250,7 @@ def verify(root: Path) -> None:
         'Automatic MISS scoring confined to physical circular board and double-to-rim': (
             'physicalBoardTipBatch(tips)' in scorer
             and "import { boardImpactRegion, strongNewPhysicalMiss, physicalBoardTipBatch, physicalBoardMask, scorePhysicalDart, OuterMissConfirmation }" in scorer
-            and 'if(onBoard===null)return;' in scorer
+            and 'if(onBoard===null && (!visitContext.current.active || takeoutExclusive.current))return;' in scorer
             and 'strongNewPhysicalMiss(x,y,guess)' in scorer
             and "boardImpactRegion(point[0],point[1])!=='outside'" in scorer
             and 'PHYSICAL_DOUBLE_EDGE=RADII.doubleOuter' in
@@ -259,8 +259,8 @@ def verify(root: Path) -> None:
               (root/'src/client/lib/physicalBoardImpact.ts').read_text(encoding='utf-8')
         ),
         'Release marker and visible version match': (
-            marker == 'dartline-v6.4.4-fast-local-confirmation-RC'
-            and 'DARTLINE v6.4.4 RC · NOT RELEASED' in hud
+            marker == 'dartline-v6.4.5-persistent-physical-recovery-RC'
+            and 'DARTLINE v6.4.5 RC · NOT RELEASED' in hud
             and '<summary>Camera Diagnostics' in hud
             and 'No scorer trace received' in hud
             and 'Context ' in scorer
@@ -274,8 +274,11 @@ def verify(root: Path) -> None:
             and 'sceneGate.current.acknowledge(' in scorer
             and 'confirmedModel.current.retryConfirmed(' in scorer
             and 'localTipArrival(sceneGate.current.acceptedPhoto' in scorer
-            and 'new IdleTipRecovery(250,350)' in scorer
+            and 'new IdleTipRecovery(250,350,.30)' in scorer
             and 'new RapidVisualRecovery(275,450)' in scorer
+            and 'persistentArrival.current.observe(ctx.key,ctx.dartsRecorded,' in scorer
+            and 'local||verifiedEstimate' in scorer
+            and 'Math.min(vision.settings.tipThreshold,.30)' in scorer
             and 'frame===confirmedModelFrame.current' in scorer
             and 'const retrieving=msg.active && msg.dartsRecorded===3 && requestedTakeout.current' in scorer
             and 'fastBoardClear.current.invalidatePhotoClear()' in scorer
