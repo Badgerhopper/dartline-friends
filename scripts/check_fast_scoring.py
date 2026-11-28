@@ -131,8 +131,10 @@ def verify(root: Path) -> None:
         'Occluded-tip guesses require human confirmation': (
             "type:'dartline:temporal-guess'" in scorer
             and "window.dispatchEvent(new CustomEvent('dartline:temporal-guess'" in dock
-            and 'scoreFromBoardCoords(temporalGuess.x,temporalGuess.y)' in hud
-            and 'Use estimate' in hud
+            and 'scoreFromBoardCoords(g.x,g.y)' in hud
+            and 'temporalGuesses.filter(' in hud
+            and 'raw.slot!==darts.length' in hud
+            and 'slot:ctx.dartsRecorded' in scorer
         ),
         'Clear exterior-ring MISS detection has geometry and visual guards': (
             'strongNewPhysicalMiss(x,y,guess)' in scorer
@@ -259,8 +261,8 @@ def verify(root: Path) -> None:
               (root/'src/client/lib/physicalBoardImpact.ts').read_text(encoding='utf-8')
         ),
         'Release marker and visible version match': (
-            marker == 'dartline-v6.4.8-buffered-arrivals-RC'
-            and 'DARTLINE v6.4.8 RC · NOT RELEASED' in hud
+            marker == 'dartline-v6.4.9-bounded-recovery-RC'
+            and 'DARTLINE v6.4.9 RC · NOT RELEASED' in hud
             and '<summary>Camera Diagnostics' in hud
             and 'No scorer trace received' in hud
             and 'Context ' in scorer
@@ -286,6 +288,7 @@ def verify(root: Path) -> None:
             and 'arrivalPermit.current.recoverLocatedArrival(' in scorer
             and 'arrivalPermit.current.impactPhoto??photo' in scorer
             and 'arrivalPermit.current.bufferedCount' in scorer
+            and 'arrivalPermit.current.retireUnresolvedHead(when)' in scorer
             and 'frame.shadowRescue && !current.length' in scorer
             and 'Math.min(vision.settings.tipThreshold,.30)' in scorer
             and 'frame===confirmedModelFrame.current' in scorer
