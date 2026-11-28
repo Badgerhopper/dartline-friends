@@ -233,3 +233,17 @@ it('learns endpoint polarity from a nearby confirmed model tip, not from an unre
  calibration.reset();
  expect(calibration.orient(raw).axis!.x).toBe(1);
 });
+
+it('recovers a shaft that flickers across frames using current-supported consensus, not old pixels',()=>{
+ const empty=blank(),full=blank(),partial=blank();
+ for(let i=0;i<11;i++)dot(full,58+i,90,1);
+ for(let i=18;i<26;i++){dot(full,58+i,90,4);dot(partial,58+i,90,4);}
+ const gate=new PersistentDartEvidence(),observe=(frame:TemporalFrame,id:number)=>
+   gate.observe('visit',0,empty,frame,empty,null,id,1000+(id-1)*320,undefined,()=> 'S20');
+ expect(observe(full,1)).toBeNull();
+ expect(observe(full,2)).toBeNull();
+ expect(observe(partial,3)).toBeNull();
+ expect(observe(full,4)).toBeNull();
+ expect(observe(full,5)).not.toBeNull();
+ expect(observe(empty,6)).toBeNull();
+});
