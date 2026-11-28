@@ -337,7 +337,7 @@ export class DartArrivalPermit {
     const before=this.earlier??this.previous;
     this.earlier=this.previous;this.previous=frame;
     if(!before)return;
-    if(this.permitAt&&now-this.permitAt>(this.persistent?20000:4500)){
+    if(this.permitAt&&now-this.permitAt>(this.persistent?6500:3000)){
       // An expired ambiguous event cannot erase later independently
       // witnessed darts. Promote the next event, but require its own
       // localized model support before it may occupy a score slot.
@@ -413,13 +413,23 @@ export class DartArrivalPermit {
   }
   available(key:string,count:number,now:number):boolean {
     return key===this.key&&count===this.count&&this.permitAt>0&&
-      now-this.permitAt<=(this.persistent?20000:4500)&&now>=this.blockedUntil&&!this.began;
+      now-this.permitAt<=(this.persistent?6500:3000)&&now>=this.blockedUntil&&!this.began;
   }
   age(now:number):number {return this.permitAt?now-this.permitAt:0;}
   get beforePhoto():TemporalFrame|null{return this.before;}
+  /** The head has no supported tip after repeated scans. Retire only this
+   * unresolved event, never the whole queue, and leave manual suggestions
+   * available. A claimed event is immutable until acknowledgment. */
+  retireUnresolvedHead(now:number):boolean {
+    if(!this.permitAt||this.claimed||!this.queued.length||now-this.permitAt<2400)return false;
+    const next=this.queued.shift()!;
+    this.permitAt=next.at;this.before=next.before;this.eventPhoto=next.after;
+    this.persistent=next.persistent;this.queuedHead=true;this.recovery=null;
+    return true;
+  }
   get impactPhoto():TemporalFrame|null{return this.eventPhoto;}
   get bufferedCount():number{return this.queued.length+(this.permitAt?1:0);}
-  get needsEventSupport():boolean{return this.queuedHead||this.queued.length>0||Boolean(this.permitAt&&this.sampleAt-this.permitAt>4500);}
+  get needsEventSupport():boolean{return this.queuedHead||this.queued.length>0||Boolean(this.permitAt&&this.sampleAt-this.permitAt>3000);}
   get pending():boolean{return this.claimed!==null;}
   get hasPersistentForeground():boolean{return this.persistent;}
   /** Match existing tips one-to-one before selecting a single new score.
