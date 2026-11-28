@@ -959,6 +959,8 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       const guess=temporalDartTracker.current.observe(image,now,""")
     patch(scorer,
       """      const physical=scorePhysicalDart(guess,project);
+      trace('Dart: '+(physical?.label??'weak shape')+' quality '+guess.confidence.toFixed(2)
+        +' '+(guess.obscured?'hidden':'visible')+' count '+guess.recordedBefore+'/'+ctx.dartsRecorded);
       if(physical && (physical.label!=='miss'||strongNewPhysicalMiss(x,y,guess)) &&
          guess.recordedBefore===ctx.dartsRecorded &&
          ctx.dartsRecorded<3 && decodedFrameId!==null &&
@@ -967,6 +969,7 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
         // Atomic visit/count prevents the normal AI and visual fallback
         // from both claiming the same arrival. Visible and hidden hits,
         // including the number ring, use the same independent pathway.
+        trace('Physical score sent: '+physical.label+' slot '+(ctx.dartsRecorded+1));
         deferredEstimate.current={key:ctx.key,count:ctx.dartsRecorded,at:now,photo:image,
           tip:{x:physical.x,y:physical.y,confidence:guess.confidence,
             estimate:{visitKey:ctx.key,expectedCount:ctx.dartsRecorded}}};
