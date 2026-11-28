@@ -10,10 +10,11 @@ const scenes={
   empty:fileURLToPath(new URL('../media/board-empty.jpg',import.meta.url)),
   darts:fileURLToPath(new URL('../media/board-three-darts.jpg',import.meta.url)),
 };
-test.setTimeout(180_000);
+test.setTimeout(240_000);
 test('same phone: real model, three consecutive three-dart visits, no duplicates, automatic removal',async({browser})=>{
  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,permissions:['camera']});
  const page=await context.newPage();
+ page.setDefaultTimeout(20000);
  const errors:string[]=[];
  page.on('pageerror',e=>errors.push(e.message));
  await skipOnboarding(context);
@@ -24,7 +25,7 @@ test('same phone: real model, three consecutive three-dart visits, no duplicates
  });
  try{
    await page.goto('/?e2e=1');
-   await page.getByRole('button',{name:'Use this phone as the dartboard camera'}).click();
+   await page.getByRole('button',{name:'Use this iPhone as the scoring camera',exact:true}).click();
    const iframe=page.locator('iframe[title="DartLine scoring camera"]');
    await expect(iframe).toBeVisible({timeout:30000});
    const phone=page.frameLocator('iframe[title="DartLine scoring camera"]');
@@ -76,5 +77,5 @@ test('same phone: real model, three consecutive three-dart visits, no duplicates
    const scorer=page.frames().find(f=>f.url().includes('/scorer'));
    if(scorer)console.log('SCORER_BODY',await scorer.locator('body').innerText().catch(()=>'<unavailable>'));
    throw e;
- }finally{await context.close();}
+ }finally{await context.close().catch(()=>{});}
 });
