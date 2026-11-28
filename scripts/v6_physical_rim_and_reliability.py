@@ -1379,8 +1379,33 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       '      if(!frame?.result||frame===confirmedModelFrame.current)return;',
       """      if(!frame?.result||frame===confirmedModelFrame.current||
         !frame.photoCapturedAt||frame.photoCapturedAt<Math.max(visitBoundaryAt.current,dartCountBoundaryAt.current))return;""")
+    # Separate the confirmation histories. A raw miss must not clear a
+    # shadow-only candidate before the next contrast inference can see it.
+    source=scorer.read_text(encoding='utf-8')
+    scorer.write_text(
+      "import { IndependentViewTipRecovery, shouldProbeContrast } from '../../lib/idleTipRecovery';\n"+source,
+      encoding='utf-8')
+    patch(scorer,
+      '  const confirmedModel=useRef(new IdleTipRecovery(250,350,.30));',
+      '  const confirmedModel=useRef(new IndependentViewTipRecovery(250,350,.30));\n  const lastRawCandidateAt=useRef(0);')
+    patch(scorer,
+      '        confirmedModel.current.reset();',
+      '        confirmedModel.current.reset();\n        lastRawCandidateAt.current=0;')
+    patch(scorer,
+      """      if(frame.shadowRescue && !current.length)return;
+      let stable=confirmedModel.current.observe(current,now);
+      if(!stable.length)stable=confirmedModel.current.retryConfirmed(now);""",
+      """      const shadow=frame.shadowRescue===true;
+      if(!shadow && current.some(t=>acknowledgedTips.current.every(k=>
+        Math.hypot(k.x-t.x,k.y-t.y)>14500)))lastRawCandidateAt.current=now;
+      let stable=confirmedModel.current.observe(current,now,shadow);
+      if(!stable.length)stable=confirmedModel.current.retryConfirmed(now,shadow);""")
+    patch(scorer,
+      '        arrivalPermit.current.bufferedCount>0 && recoveryStats.current.completed%4===3;',
+      """        shouldProbeContrast(recoveryStats.current.completed,arrivalPermit.current.bufferedCount>0,
+          Date.now()-lastRawCandidateAt.current<1400);""")
     (root/'src/client/public/dartline-build.txt').write_text(
-      'dartline-v6.4.9-bounded-recovery-RC\n',
+      'dartline-v6.4.10-independent-contrast-RC\n',
       encoding='utf-8')
     print('DartLine v6 DRAFT physical board-only MISS recognition enabled')
 
