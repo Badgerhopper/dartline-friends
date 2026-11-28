@@ -53,7 +53,9 @@ def verify(root: Path) -> None:
         ),
         'Motion-free recovery confirms actual candidate frames': (
             'runtime.inferCandidates()' in scorer
-            and 'confirmedModel.current.observe(current,now)' in scorer
+            and 'confirmedModel.current.observe(current,now,shadow)' in scorer
+            and 'confirmedModel.current.retryConfirmed(now,shadow)' in scorer
+            and 't.confidence>=.30' in scorer
             and 'movementEpoch.current !== initialEpoch' in scorer
         ),
         'No AI recovery after three registered darts or during retrieval': (
@@ -261,8 +263,8 @@ def verify(root: Path) -> None:
               (root/'src/client/lib/physicalBoardImpact.ts').read_text(encoding='utf-8')
         ),
         'Release marker and visible version match': (
-            marker == 'dartline-v6.4.9-bounded-recovery-RC'
-            and 'DARTLINE v6.4.9 RC · NOT RELEASED' in hud
+            marker == 'dartline-v6.4.10-independent-contrast-RC'
+            and 'DARTLINE v6.4.10 RC · NOT RELEASED' in hud
             and '<summary>Camera Diagnostics' in hud
             and 'No scorer trace received' in hud
             and 'Context ' in scorer
@@ -276,7 +278,7 @@ def verify(root: Path) -> None:
             and 'sceneGate.current.acknowledge(' in scorer
             and 'confirmedModel.current.retryConfirmed(' in scorer
             and 'localTipArrival(arrivalPermit.current.beforePhoto??sceneGate.current.acceptedPhoto' in scorer
-            and 'new IdleTipRecovery(250,350,.30)' in scorer
+            and 'new IndependentViewTipRecovery(250,350,.30)' in scorer
             and 'new RapidVisualRecovery(275,450)' in scorer
             and 'persistentArrival.current.observe(ctx.key,ctx.dartsRecorded,' in scorer
             and 'shaftCalibration.current.learn(example.shape,example.tip)' in scorer
@@ -289,7 +291,12 @@ def verify(root: Path) -> None:
             and 'arrivalPermit.current.impactPhoto??photo' in scorer
             and 'arrivalPermit.current.bufferedCount' in scorer
             and 'arrivalPermit.current.retireUnresolvedHead(when)' in scorer
-            and 'frame.shadowRescue && !current.length' in scorer
+            and 'const shadow=frame.shadowRescue===true' in scorer
+            and 'shouldProbeContrast(recoveryStats.current.completed' in scorer
+            and 'arrivalPermit.current.choose(tips,acknowledgedTips.current,support,' in scorer
+            and 'const local=hasLocal(chosen)' in scorer
+            and 'const minimum=independentlyConfirmed?.30:.65' in
+              (root/'src/client/lib/rapidVisualScoring.ts').read_text(encoding='utf-8')
             and 'Math.min(vision.settings.tipThreshold,.30)' in scorer
             and 'frame===confirmedModelFrame.current' in scorer
             and 'const retrieving=msg.active && msg.dartsRecorded===3 && requestedTakeout.current' in scorer
