@@ -310,7 +310,8 @@ export class DartArrivalPermit {
     if(key!==this.key||count<this.count){this.reset();this.key=key;this.count=count;return;}
     if(count>this.count){
       this.permitAt=0;this.claimed=null;this.began=0;this.peak=0;this.before=null;this.persistent=false;
-      this.count=count;this.blockedUntil=Math.max(this.blockedUntil,this.sampleAt+300);
+      this.count=count;this.earlier=this.previous;
+      this.blockedUntil=Math.max(this.blockedUntil,this.sampleAt+300);
     }
   }
   observe(key:string,count:number,frame:TemporalFrame,id:number,now:number,region:Uint8Array|null):void {
@@ -350,6 +351,22 @@ export class DartArrivalPermit {
       }
       this.began=0;this.peak=0;
     }
+  }
+  /** A thin or obscured arrival can escape the brief motion sampler.
+   * Only an independently confirmed, localized model tip can recover it.
+   * The source must be the acknowledged image, and the same changed
+   * physical region must still be present. This opens one slot, not a batch. */
+  recoverLocatedArrival(key:string,count:number,now:number,before:TemporalFrame|null,
+    photo:TemporalFrame|null,tip:BoardTip,known:readonly {x:number;y:number}[],
+    project:(tip:BoardTip)=>readonly number[]|null):boolean {
+    this.acknowledge(key,count);
+    if(!key||count>=3||!before||!photo||this.claimed||this.began||
+       now<this.blockedUntil||tip.estimate||tip.confidence<.80||
+       !localTipArrival(before,photo,[tip],known,project,.80))return false;
+    // A stable tip near an already recorded point is not an independent
+    // event. Close hits still require the actual impact witness.
+    this.before=before;this.permitAt=now;this.persistent=true;
+    return true;
   }
   available(key:string,count:number,now:number):boolean {
     return key===this.key&&count===this.count&&this.permitAt>0&&
