@@ -192,3 +192,22 @@ describe('scene checkpoint release regressions',()=>{
    expect(gate.acknowledge('v',2)).toBe(b);
  });
 });
+
+it('requires independent confirmation of a larger model batch after substantial background change',()=>{
+ const gate=new ScoringSceneGate(),a=board(),b=board();
+ for(let y=0;y<W;y++)for(let x=0;x<W;x++){
+   const k=(y*W+x)*4;
+   const v=((Math.floor(x/20)+Math.floor(y/20))%2)?160:45;
+   a.data[k]=a.data[k+1]=a.data[k+2]=v;
+   const q=((Math.floor((x+10)/20)+Math.floor(y/20))%2)?160:45;
+   b.data[k]=b.data[k+1]=b.data[k+2]=q;
+ }
+ shaft(b,70,100);
+ const tips=[tip(500000),tip(600000),tip(700000)];
+ gate.prime('v',a);
+ expect(gate.allow('v',0,tips,b,1000)).toBe(false);
+ expect(gate.allow('v',0,tips,b,1500)).toBe(false);
+ expect(gate.allow('v',0,tips,{...b,data:b.data.slice()},1700)).toBe(true);
+ gate.acknowledge('v',3);
+ expect(gate.allow('v',3,tips,b,2500)).toBe(false);
+});
