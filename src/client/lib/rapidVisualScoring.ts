@@ -1,5 +1,5 @@
 import type { BoardTip } from '../../shared/vision/types';
-import { detectTemporalDart, localColorResidual, type TemporalFrame } from './temporalDartEvidence';
+import { detectTemporalDart, localColorResidual, type TemporalFrame, type TemporalGuess } from './temporalDartEvidence';
 
 /**
  * The original server matches known physical tips one-to-one. This is a
@@ -249,12 +249,12 @@ function scoringResidual(before:TemporalFrame,after:TemporalFrame){
 }
 export function localTipArrival(before:TemporalFrame|null,after:TemporalFrame|null,
   tips:readonly BoardTip[],known:readonly {x:number;y:number}[],
-  project:(tip:BoardTip)=>readonly number[]|null,minimumConfidence=.55):boolean {
+  project:(tip:BoardTip)=>readonly number[]|null,minimumConfidence=.55,minimumDistance=30000):boolean {
   if(!before||!after||before.width!==after.width||before.height!==after.height||
     before.data.length!==after.data.length)return false;
   const w=after.width,h=after.height;
   const fresh=tips.filter(t=>!t.estimate&&t.confidence>=minimumConfidence&&
-    known.every(k=>Math.hypot(k.x-t.x,k.y-t.y)>30000));
+    known.every(k=>Math.hypot(k.x-t.x,k.y-t.y)>minimumDistance));
   if(!fresh.length)return false;
   const residual=scoringResidual(before,after);
   if(residual.fraction>.06)return false;
@@ -285,6 +285,28 @@ export function localTipArrival(before:TemporalFrame|null,after:TemporalFrame|nu
       }
     return false;
   });
+}
+
+/** Close-tip recovery is only valid when the confirmed model batch
+ * independently resolves every old tip AND a separate extra point.
+ * Match the old points one-to-one without borrowing the new point. */
+export function confirmsClusteredNewTip(tip:BoardTip,tips:readonly BoardTip[],
+  known:readonly {x:number;y:number}[]):boolean {
+  if(!known.length||known.length>=3||tips.length<=known.length||tip.estimate||
+     !known.every(k=>Math.hypot(k.x-tip.x,k.y-tip.y)>14500))return false;
+  const others=tips.filter(t=>t!==tip&&!t.estimate);
+  const used=new Set<number>();
+  function match(i:number):boolean{
+    if(i===known.length)return true;
+    for(let j=0;j<others.length;j++){
+      if(used.has(j)||Math.hypot(known[i].x-others[j].x,known[i].y-others[j].y)>=14500)continue;
+      used.add(j);
+      if(match(i+1))return true;
+      used.delete(j);
+    }
+    return false;
+  }
+  return match(0);
 }
 
 /**
@@ -403,7 +425,7 @@ export class DartArrivalPermit {
    * physical region must still be present. This opens one slot, not a batch. */
   recoverLocatedArrival(key:string,count:number,now:number,before:TemporalFrame|null,
     photo:TemporalFrame|null,tip:BoardTip,known:readonly {x:number;y:number}[],
-    project:(tip:BoardTip)=>readonly number[]|null,independentlyConfirmed=false):boolean {
+    project:(tip:BoardTip)=>readonly number[]|null,independentlyConfirmed=false,clusterConfirmed=false):boolean {
     this.acknowledge(key,count);
     // Independently confirmed weak tips have already passed the three-frame
     // neural test. Permit recovery from a genuinely new local patch without
@@ -412,7 +434,7 @@ export class DartArrivalPermit {
     const minimum=independentlyConfirmed?.30:.65;
     if(!key||count>=3||!before||!photo||this.claimed||this.began||
        now<this.blockedUntil||tip.estimate||tip.confidence<minimum||
-       !localTipArrival(before,photo,[tip],known,project,minimum)||
+       !localTipArrival(before,photo,[tip],known,project,minimum,independentlyConfirmed&&clusterConfirmed?14500:30000)||
        (independentlyConfirmed && tip.confidence<.65 &&
         arrivalTipSupport(before,photo,project)(tip)<.50)){
       this.recovery=null;return false;
@@ -432,6 +454,35 @@ export class DartArrivalPermit {
     // A stable tip near an already recorded point is not an independent
     // event. Close hits still require the actual impact witness.
     this.before=before;this.eventPhoto=photo;this.permitAt=now;this.persistent=true;this.queuedHead=false;
+    return true;
+  }
+  /** Three independently consistent physical sightings can recover a
+   * truly occluded arrival even when the brief impact was not sampled.
+   * Caller must additionally map the whole hidden interval to one bed.
+   * Require a new foreground patch along the exposed shaft, not merely
+   * a new model interpretation of the previous stationary image. */
+  recoverOccludedArrival(key:string,count:number,now:number,before:TemporalFrame|null,
+    photo:TemporalFrame|null,guess:TemporalGuess):boolean {
+    this.acknowledge(key,count);
+    const range=guess.hiddenRange,axis=guess.axis;
+    if(!key||count<1||count>=3||!before||!photo||!range||!axis||
+       guess.confidence<.78||guess.length<20||this.claimed||this.permitAt||
+       this.queued.length||this.began||now<this.blockedUntil)return false;
+    if(before.width!==photo.width||before.height!==photo.height)return false;
+    const d=scoringResidual(before,photo),w=photo.width,h=photo.height;
+    if(d.fraction>.045||d.largest<16)return false;
+    let support=0;
+    // The visible shaft extends backwards from the first occluded pixel.
+    // Ignore the old foreground in the hidden interval itself.
+    for(let along=3;along<=Math.min(guess.length,32);along++)
+      for(let lateral=-2;lateral<=2;lateral++){
+        const x=Math.round(range.startX*w-axis.x*along-axis.y*lateral);
+        const y=Math.round(range.startY*h-axis.y*along+axis.x*lateral);
+        if(x>=0&&x<w&&y>=0&&y<h&&d.bin[y*w+x])support++;
+      }
+    if(support<20)return false;
+    this.before=before;this.eventPhoto=photo;this.permitAt=now;
+    this.persistent=true;this.queuedHead=false;this.recovery=null;
     return true;
   }
   available(key:string,count:number,now:number):boolean {
