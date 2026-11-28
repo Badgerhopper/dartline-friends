@@ -16,6 +16,8 @@ RUN if [ "$RUN_TESTS" = "1" ]; then npm test; fi
 # Test the real browser and the model on upstream labeled board photos in CI.
 ARG RUN_BROWSER_TESTS=0
 RUN if [ "$RUN_BROWSER_TESTS" = "1" ]; then \
+  apt-get update && apt-get install -y --no-install-recommends python3-opencv && \
+  python3 /source/dartline/tests/e2e/generate_dartline_sequence.py && \
   cp /source/dartline/tests/e2e/dartline-mobile-real-model.spec.ts tests/e2e/ && \
   npx playwright install --with-deps chromium && \
   CI=1 npx playwright test --project=app --workers=1 dartline-mobile-real-model.spec.ts; \
