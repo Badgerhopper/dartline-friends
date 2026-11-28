@@ -415,7 +415,7 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       '      inferenceMs: Math.round(vision.frame?.ms ?? 0),',
       """      inferenceMs: Math.round(vision.frame?.ms ?? 0),
       cameraTrace: [
-        'Scorer v6.4.1 | '+status+' | '+view,
+        'Scorer v6.4.2 | '+status+' | '+view,
         'Camera '+(vision.cameraActive?'on':'off')+' | scoring '+scoring,
         'Context '+(visitContext.current.key?'present':'MISSING')+
           ' | active '+visitContext.current.active+
@@ -465,12 +465,12 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       """      <details className="dartline-hud-slot-hint" style={{display:'block',textAlign:'left',padding:8}}>
         <summary>Camera Diagnostics · {cameraReport?.inferenceMs??0} ms AI</summary>
         <pre style={{whiteSpace:'pre-wrap',textAlign:'left',fontSize:12}}>{[
-          'HUD v6.4.1 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
+          'HUD v6.4.2 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
           cameraReport?'Health received | scoring '+cameraReport.scoring:'No camera health received',
           ...(cameraReport?.cameraTrace?.length?cameraReport.cameraTrace:['No scorer trace received'])
         ].join('\\n')}</pre>
         <button type="button" onClick={()=>void navigator.clipboard?.writeText([
-          'HUD v6.4.1 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
+          'HUD v6.4.2 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
           cameraReport?'Health received | scoring '+cameraReport.scoring:'No camera health received',
           ...(cameraReport?.cameraTrace??['No scorer trace received'])
         ].join('\\n')).catch(()=>{})}>Copy diagnostics</button>
@@ -637,10 +637,15 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
     # never independently override a positive model tip. Only the stricter
     # exact-image proof is eligible for the photo-only submission route.
     patch(scorer,
-      '          fastBoardClear.current.noteVisualClear(now);',
-      """          if(visualBoardReturn.current.matchesCurrentEmpty(image,ctx.dartsRecorded))
+      """          pendingRemovalWitness.current.sawPhotoClear(now);
+          fastBoardClear.current.noteVisualClear(now);""",
+      """          if(visualBoardReturn.current.matchesCurrentEmpty(image,ctx.dartsRecorded)){
+            pendingRemovalWitness.current.sawPhotoClear(now);
             fastBoardClear.current.noteVisualClear(now);
-          else fastBoardClear.current.noteRetrievalMotion();""")
+          }else{
+            pendingRemovalWitness.current.sawHand(now);
+            fastBoardClear.current.noteRetrievalMotion();
+          }""")
     # A stale image cannot authorize an occupied-to-empty override. Require
     # the exact inference photo to still match the previously verified board.
     patch(scorer,
@@ -651,6 +656,12 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
           fastBoardClear.current.invalidatePhotoClear();
         const action=fastBoardClear.current.finish(token, Date.now(),
           onBoardTips.length ? 'occupied' : 'empty');""")
+    # The older visual deduper is redundant for an owned same-phone visit
+    # and can swallow the second independent model scan required by the
+    # shared scene gate. Keep it only for legacy/external scorer contexts.
+    patch(scorer,
+      '      if(!visualScoringDeduper.current.shouldForward(',
+      '      if(!visitContext.current.active && !visualScoringDeduper.current.shouldForward(')
     # The wire count guard makes delayed ordinary model reports subject
     # to the same authoritative visit boundary as estimated hits.
     patch(types,
@@ -698,7 +709,7 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
   session.addTips(client.deviceId, tips);""")
 
     (root/'src/client/public/dartline-build.txt').write_text(
-      'dartline-v6.4.1-acknowledged-recovery-RC\n',
+      'dartline-v6.4.2-local-color-registration-RC\n',
       encoding='utf-8')
     print('DartLine v6 DRAFT physical board-only MISS recognition enabled')
 
