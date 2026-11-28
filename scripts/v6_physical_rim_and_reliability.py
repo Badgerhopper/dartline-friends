@@ -415,7 +415,7 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       '      inferenceMs: Math.round(vision.frame?.ms ?? 0),',
       """      inferenceMs: Math.round(vision.frame?.ms ?? 0),
       cameraTrace: [
-        'Scorer v6.4.3 | '+status+' | '+view,
+        'Scorer v6.4.4 | '+status+' | '+view,
         'Camera '+(vision.cameraActive?'on':'off')+' | scoring '+scoring,
         'Context '+(visitContext.current.key?'present':'MISSING')+
           ' | active '+visitContext.current.active+
@@ -465,12 +465,12 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       """      <details className="dartline-hud-slot-hint" style={{display:'block',textAlign:'left',padding:8}}>
         <summary>Camera Diagnostics · {cameraReport?.inferenceMs??0} ms AI</summary>
         <pre style={{whiteSpace:'pre-wrap',textAlign:'left',fontSize:12}}>{[
-          'HUD v6.4.3 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
+          'HUD v6.4.4 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
           cameraReport?'Health received | scoring '+cameraReport.scoring:'No camera health received',
           ...(cameraReport?.cameraTrace?.length?cameraReport.cameraTrace:['No scorer trace received'])
         ].join('\\n')}</pre>
         <button type="button" onClick={()=>void navigator.clipboard?.writeText([
-          'HUD v6.4.3 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
+          'HUD v6.4.4 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
           cameraReport?'Health received | scoring '+cameraReport.scoring:'No camera health received',
           ...(cameraReport?.cameraTrace??['No scorer trace received'])
         ].join('\\n')).catch(()=>{})}>Copy diagnostics</button>
@@ -801,8 +801,75 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
               confidence:tip.confidence,obscured:true},window.location.origin);
           deferredEstimate.current=null;
         }""")
+    # Align the scheduler, independent-confirmation cadence and retry
+    # cadence. Do not stack a second outer-miss confirmation on the
+    # already-confirmed same-phone model stream.
+    patch(scorer,
+      '  VisualScoringDeduper, RapidVisualRecovery, ScoringSceneGate, RAPID_RECOVERY_POLL_MS,',
+      '  VisualScoringDeduper, RapidVisualRecovery, ScoringSceneGate, localTipArrival, RAPID_RECOVERY_POLL_MS,')
+    patch(scorer,
+      '  const rapidVisualRecovery = useRef(new RapidVisualRecovery());',
+      '  const rapidVisualRecovery = useRef(new RapidVisualRecovery(275,450));')
+    patch(scorer,
+      '  const confirmedModel=useRef(new IdleTipRecovery());',
+      '  const confirmedModel=useRef(new IdleTipRecovery(250,350));')
+    patch(scorer,
+      '    if(!takeoutExclusive.current&&!tips.some(t=>t.estimate)){',
+      '    if(!visitContext.current.active&&!takeoutExclusive.current&&!tips.some(t=>t.estimate)){')
+    patch(scorer,
+      '      const now=Date.now();\n      let stable=confirmedModel.current.observe(current,now);',
+      """      const now=Date.now();
+      if(current.length>visitContext.current.dartsRecorded)
+        rapidVisualRecovery.current.newPhysicalDart(now);
+      let stable=confirmedModel.current.observe(current,now);""")
+    # A stationary model scan can be useful even if a small vibration or
+    # a motion-dot change occurred during inference. The frame timestamp,
+    # independent model confirmation and scene gate are still required.
+    patch(scorer,
+      '            movementEpoch.current !== initialEpoch) return;',
+      '            (!visitContext.current.active && movementEpoch.current !== initialEpoch)) return;')
+    patch(scorer,
+      '            movementEpoch.current === initialEpoch) {',
+      '            (visitContext.current.active || movementEpoch.current === initialEpoch)) {')
+    # Disable the redundant second-look timer for the same-phone path.
+    # The common serialized candidate scheduler supplies confirmations.
+    patch(scorer,
+      '    const ready = () => !takeoutMonitorArmed && shouldScanStationaryBoard({',
+      '    const ready = () => !visitContext.current.active && !takeoutMonitorArmed && shouldScanStationaryBoard({')
+    # Use the acknowledged board coordinates, including manual corrections,
+    # rather than guessing which entries in a previous model batch scored.
+    hudSource=hud.read_text(encoding='utf-8')
+    if hudSource.count('key:visitIdentity, active:ownsVisit, dartsRecorded:darts.length,')!=2:
+      raise RuntimeError('Expected two scoreboard visit announcements')
+    hud.write_text(hudSource.replace(
+      'key:visitIdentity, active:ownsVisit, dartsRecorded:darts.length,',
+      'key:visitIdentity, active:ownsVisit, dartsRecorded:darts.length, knownTips:darts.map(d=>({x:d.x,y:d.y})),'
+    ).replace('[visitIdentity,ownsVisit,darts.length]','[visitIdentity,ownsVisit,darts]'),encoding='utf-8')
+    patch(scorer,
+      "  const visitContext = useRef({key:'',active:false,dartsRecorded:0});",
+      """  const visitContext = useRef({key:'',active:false,dartsRecorded:0});
+  const acknowledgedTips=useRef<{x:number;y:number}[]>([]);""")
+    patch(scorer,
+      '      const old=visitContext.current;',
+      """      acknowledgedTips.current=Array.isArray(msg.knownTips)?
+        msg.knownTips.filter((t:any)=>Number.isFinite(t?.x)&&Number.isFinite(t?.y)).slice(0,3):[];
+      const old=visitContext.current;""")
+    patch(scorer,
+      'import { transformPoint } from',
+      'import { transformPoint, invertMatrix3x3, boardToNormalized } from')
+    patch(scorer,
+      '      if(!photo || !sceneGate.current.allow(ctx.key,ctx.dartsRecorded,tips,photo,Date.now())){',
+      """      const frame=vision.frameRef.current;
+      const runtime=vision.runtimeRef.current;
+      const inverse=frame?.result?invertMatrix3x3(frame.result.homography):null;
+      const local=Boolean(inverse && runtime && !estimated &&
+        acknowledgedTips.current.length===ctx.dartsRecorded &&
+        localTipArrival(sceneGate.current.acceptedPhoto,photo,tips,acknowledgedTips.current,
+          t=>boardToNormalized([t.x,t.y],inverse,sliderValueToLensK1(runtime.lensCalibration))));
+      if(!photo || !sceneGate.current.allow(ctx.key,ctx.dartsRecorded,tips,photo,Date.now(),local)){""")
+
     (root/'src/client/public/dartline-build.txt').write_text(
-      'dartline-v6.4.3-confirmed-model-RC\n',
+      'dartline-v6.4.4-fast-local-confirmation-RC\n',
       encoding='utf-8')
     print('DartLine v6 DRAFT physical board-only MISS recognition enabled')
 
