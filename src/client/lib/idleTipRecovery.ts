@@ -27,17 +27,17 @@ type Candidate = {
   intermittent: boolean;
 };
 
-function valid(tip: BoardTip): boolean {
+function valid(tip: BoardTip,minimum=IDLE_RECOVERY_MIN_CONFIDENCE): boolean {
   return Number.isFinite(tip.x) && Number.isFinite(tip.y) &&
     Number.isFinite(tip.confidence) &&
     tip.x >= 0 && tip.x <= 1_000_000 &&
     tip.y >= 0 && tip.y <= 1_000_000 &&
-    tip.confidence >= IDLE_RECOVERY_MIN_CONFIDENCE &&
+    tip.confidence >= minimum &&
     // Scan to the physical rim, not beyond. Low-confidence outer-ring
     // candidates still require three independent completed inferences.
     boardImpactRegion(tip.x,tip.y)!=='outside' &&
     (boardImpactRegion(tip.x,tip.y)!=='miss' ||
-       tip.confidence >= IDLE_RECOVERY_OUTER_MISS_CONFIDENCE);
+       tip.confidence >= Math.min(minimum,IDLE_RECOVERY_OUTER_MISS_CONFIDENCE));
 }
 
 function median(values: number[]): number {
@@ -94,7 +94,7 @@ export class IdleTipRecovery {
     if (this.lastScanAt && now - this.lastScanAt < this.separationMs) return [];
     this.lastScanAt = now;
 
-    const eligible = tips.filter(t=>valid(t)&&t.confidence>=this.minimumConfidence);
+    const eligible = tips.filter(t=>valid(t,this.minimumConfidence));
     const prior = this.candidates.filter(c =>
       now >= c.lastSeen && now - c.lastSeen <= IDLE_RECOVERY_MAX_GAP_MS
     );
