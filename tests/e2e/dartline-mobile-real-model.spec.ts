@@ -13,8 +13,8 @@ const normalScenes={
   three:fileURLToPath(new URL('../media/dartline-sequence-3.jpg',import.meta.url)),
 };
 test.setTimeout(240_000);
-for(const mode of ['normal','dark'] as const){
- const scenes=mode==='normal'?normalScenes:{
+for(const mode of ['normal','dark','rapid'] as const){
+ const scenes=mode!=='dark'?normalScenes:{
   empty:fileURLToPath(new URL('../media/dartline-dark-0.jpg',import.meta.url)),
   one:fileURLToPath(new URL('../media/dartline-dark-1.jpg',import.meta.url)),
   two:fileURLToPath(new URL('../media/dartline-dark-2.jpg',import.meta.url)),
@@ -64,15 +64,22 @@ for(const mode of ['normal','dark'] as const){
    },name);
    const slots=hud.locator('.dartline-hud-dart strong');
    const score=hud.locator('.dartline-hud-primary strong');
-   for(let round=0;round<(mode==='normal'?3:2);round++){
+   for(let round=0;round<(mode==='normal'?3:mode==='dark'?2:2);round++){
      await expect(slots).toHaveText(['—','—','—']);
      for(const [index,name] of ['one','two','three'].entries()){
        await scene(name);
-       await expect.poll(async()=> (await slots.allTextContents()).filter(x=>x!=='—').length,{timeout:12000}).toBe(index+1);
-       const stable=await slots.allTextContents();
-       await page.waitForTimeout(1400);
-       await expect(slots).toHaveText(stable);
+       if(mode==='rapid'){
+         // Throw at a fixed cadence even when the previous score has
+         // not been acknowledged. Do not make the camera wait for UI.
+         await page.waitForTimeout(1100);
+       }else{
+         await expect.poll(async()=> (await slots.allTextContents()).filter(x=>x!=='—').length,{timeout:12000}).toBe(index+1);
+         const stable=await slots.allTextContents();
+         await page.waitForTimeout(1400);
+         await expect(slots).toHaveText(stable);
+       }
      }
+     if(mode==='rapid')await expect.poll(async()=>(await slots.allTextContents()).filter(x=>x!=='—').length,{timeout:18000}).toBe(3);
      await expect(hud.locator('.dartline-hud-round-label strong')).toHaveText('Visit: 140',{timeout:20000});
      // A stationary occupied camera must not submit or change the three scores.
      const recorded=await slots.allTextContents();
