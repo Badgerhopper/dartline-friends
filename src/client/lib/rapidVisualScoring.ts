@@ -1,5 +1,5 @@
 import type { BoardTip } from '../../shared/vision/types';
-import { detectTemporalDart, type TemporalFrame } from './temporalDartEvidence';
+import { detectTemporalDart, localColorResidual, type TemporalFrame } from './temporalDartEvidence';
 
 /**
  * The original server matches known physical tips one-to-one. This is a
@@ -146,14 +146,15 @@ export class ScoringSceneGate {
   private accepted:TemporalFrame|null=null;
   private pending:{frame:TemporalFrame;count:number;at:number;firstAt:number;tips:BoardTip[]}|null=null;
   private region:Uint8Array|null=null;
+  private corroboration:{photo:TemporalFrame;tips:BoardTip[];at:number}|null=null;
   setRegion(region:Uint8Array|null):void {this.region=region;}
-  reset():void {this.key='';this.count=0;this.accepted=null;this.pending=null;}
+  reset():void {this.key='';this.count=0;this.accepted=null;this.pending=null;this.corroboration=null;}
   acknowledge(key:string,count:number):TemporalFrame|null {
     if(key!==this.key||count<this.count){this.reset();this.key=key;this.count=count;return null;}
     if(count>this.count){
       if(this.pending&&this.pending.count===this.count)this.accepted=this.pending.frame;
       const accepted=this.pending?.count===this.count?this.pending.frame:null;
-      this.pending=null;this.count=count;return accepted;
+      this.pending=null;this.corroboration=null;this.count=count;return accepted;
     }
     return null;
   }
@@ -166,13 +167,35 @@ export class ScoringSceneGate {
     // Strong silhouette evidence is independent of tip separation. A
     // substantial change with a greater tip count covers less distinct
     // shapes and a temporarily hidden shaft. Noise alone is not a throw.
+    if(changed>0.015){
+      const residual=localColorResidual(before,after,this.region);
+      return residual.largest>=26 && residual.fraction<0.10 &&
+        (moreTips || Boolean(detectTemporalDart(before,after,undefined,this.region)));
+    }
     return Boolean(detectTemporalDart(before,after,undefined,this.region)) ||
       (moreTips&&changed>=0.0015&&changed<0.12);
   }
   allow(key:string,count:number,tips:BoardTip[],photo:TemporalFrame|null,now:number):boolean {
     this.acknowledge(key,count);
     if(!key||!tips.length||count>=3||!photo||!Number.isFinite(now))return false;
-    if(this.accepted&&!this.arrival(this.accepted,photo,tips.length>count))return false;
+    if(this.accepted&&!this.arrival(this.accepted,photo,tips.length>count)){
+      // A stable, independently repeated FULL model set can establish a
+      // genuine increased physical count even after a larger pose shift.
+      // Never use this escape hatch for same-count jitter or a shaft guess.
+      const changed=boardImageChangedFraction(this.accepted,photo,this.region);
+      if(tips.length<=count||tips.some(t=>t.estimate)||changed<0.015||
+         localColorResidual(this.accepted,photo,this.region).largest<26){
+        this.corroboration=null;return false;
+      }
+      const prior=this.corroboration;
+      if(!prior||!sameTipSet(prior.tips,tips)||
+         boardImageChangedFraction(prior.photo,photo,this.region)>0.015||
+         now-prior.at>3000){
+        this.corroboration={photo,tips:tips.map(t=>({...t})),at:now};return false;
+      }
+      if(prior.photo===photo||now-prior.at<250)return false;
+    }
+    this.corroboration=null;
     if(this.pending){
       const p=this.pending;
       if(now-p.at<650)return false;
