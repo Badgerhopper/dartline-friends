@@ -393,16 +393,28 @@ export class DartArrivalPermit {
       return tips.find(t=>Boolean(t.estimate)===Boolean(this.claimed!.estimate)&&
         Math.hypot(t.x-this.claimed!.x,t.y-this.claimed!.y)<14500)??null;
     }
-    const unmatched=tips.slice();
-    for(const k of known){
-      let index=-1,distance=14500;
-      for(let j=0;j<unmatched.length;j++){
-        if(unmatched[j].estimate)continue;
-        const d=Math.hypot(k.x-unmatched[j].x,k.y-unmatched[j].y);
-        if(d<distance){distance=d;index=j;}
+    // Assign all existing tip identities together. Greedy nearest-neighbor
+    // matching can steal a later dart's only valid match in a tight group.
+    const points=tips.slice(0,8),old=known.slice(0,3);
+    let bestCount=-1,bestCost=Infinity,best=new Set<number>();
+    const used=new Set<number>();
+    const match=(i:number,count:number,cost:number)=>{
+      if(i===old.length){
+        if(count>bestCount||(count===bestCount&&cost<bestCost)){
+          bestCount=count;bestCost=cost;best=new Set(used);
+        }
+        return;
       }
-      if(index>=0)unmatched.splice(index,1);
-    }
+      for(let j=0;j<points.length;j++){
+        if(used.has(j)||points[j].estimate)continue;
+        const d=Math.hypot(old[i].x-points[j].x,old[i].y-points[j].y);
+        if(d>=14500)continue;
+        used.add(j);match(i+1,count+1,cost+d);used.delete(j);
+      }
+      match(i+1,count,cost);
+    };
+    match(0,0,0);
+    const unmatched=points.filter((_,j)=>!best.has(j));
     return unmatched.sort((a,b)=>{
       const score=(t:BoardTip)=>t.confidence+(support?Math.min(.35,support(t)*.35):0);
       return score(b)-score(a);
