@@ -283,11 +283,12 @@ def verify(root: Path) -> None:
             and 'arrivalPermit.current.reserve(ctx.key,ctx.dartsRecorded,when,chosen)' in scorer
             and 'tips=[chosen]' in scorer
             and 'singleArrival:true' in scorer
+            and 'arrivalPermit.current.recoverLocatedArrival(' in scorer
             and 'Math.min(vision.settings.tipThreshold,.30)' in scorer
             and 'frame===confirmedModelFrame.current' in scorer
             and 'const retrieving=msg.active && msg.dartsRecorded===3 && requestedTakeout.current' in scorer
             and 'fastBoardClear.current.invalidatePhotoClear()' in scorer
-            and 'capturedAt<visitBoundaryAt.current' in scorer
+            and 'capturedAt<Math.max(visitBoundaryAt.current,dartCountBoundaryAt.current)' in scorer
             and 'photoCapturedAt' in runtime
             and 'visualBoardReturn.current.noteAcceptedOccupied(' in scorer
             and '!visitContext.current.active && !visualScoringDeduper.current.shouldForward(' in scorer
