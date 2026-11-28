@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { IdleTipRecovery, IndependentViewTipRecovery, shouldProbeContrast, IDLE_RECOVERY_INTERVAL_MS } from '../../src/client/lib/idleTipRecovery';
+import { scoreFromBoardCoords } from '../../src/shared/scoring';
 import type { BoardTip } from '../../src/shared/vision/types';
 const tip=(x:number,y=500000,confidence=.92):BoardTip=>({x,y,confidence});
 
@@ -177,4 +178,15 @@ describe('independent raw and contrast-enhanced recovery',()=>{
     expect([0,1,2,3,4,5].filter(i=>shouldProbeContrast(i,true,false))).toEqual([1,3,5]);
     expect(shouldProbeContrast(5,true,true)).toBe(false);
   });
+});
+
+it('takes a third independent reading only when the first two straddle a scoring wire',()=>{
+  const gate=new IdleTipRecovery(250,350,.30);
+  const triple=tip(500000,736000),single=tip(500000,740000);
+  expect(scoreFromBoardCoords(triple.x,triple.y).label).not.toBe(scoreFromBoardCoords(single.x,single.y).label);
+  expect(gate.observe([triple],1000)).toEqual([]);
+  expect(gate.observe([single],1400)).toEqual([]);
+  const resolved=gate.observe([triple],1800);
+  expect(resolved).toHaveLength(1);
+  expect(scoreFromBoardCoords(resolved[0].x,resolved[0].y).label).toBe(scoreFromBoardCoords(triple.x,triple.y).label);
 });
