@@ -127,7 +127,7 @@ export class VisualBoardReturn {
     // A physically witnessed, model-confirmed takeout may have completed
     // the very first round before initial calibration was possible.
     // Promote its image only at the authoritative visit boundary.
-    if(!this.empty&&this.votedEmpty)this.empty=this.votedEmpty;
+    if(this.votedEmpty)this.empty=this.votedEmpty;
     this.occupiedPhoto=null;this.removalCandidate=null;this.removalCandidateAt=0;
     this.verifiedReturn=null;this.votedEmpty=null;
     if(!this.empty){this.prior=null;this.occupied=false;this.quietSince=0;
@@ -211,8 +211,10 @@ export class VisualBoardReturn {
    * can establish the first reference. Never refresh an existing reference
    * based on model emptiness alone. */
   rememberVotedEmpty(frame:TemporalFrame|null):void {
-    if(!this.empty&&frame&&frame.width===256&&frame.height===256&&
-       frame.data.length===256*256*4)this.votedEmpty=this.verifiedReturn??frame;
+    if(frame&&frame.width===256&&frame.height===256&&
+       frame.data.length===256*256*4 && (!this.empty ||
+         (this.occupied && difference(this.empty,frame,this.roi,true)<=BOARD_RETURN_MAX_EMPTY_CHANGED)))
+      this.votedEmpty=this.verifiedReturn??frame;
   }
   /** A located empty model frame followed by a distinct, stable decoded
    * video frame is enough for initial calibration, without waiting for
