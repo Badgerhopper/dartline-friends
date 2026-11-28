@@ -342,3 +342,45 @@ it('scores one low-contrast dark arrival, never another score from the same unch
  expect(localTipArrival(empty,full,[tip(500000)],[],()=>[.29,.35])).toBe(true);
  expect(localTipArrival(full,full,[tip(600000)],[],()=>[.29,.35])).toBe(false);
 });
+
+describe('delayed recognition of three independent impacts',()=>{
+ const roi=new Uint8Array(W*W).fill(1);
+ const make=(old:TemporalFrame,x:number,y:number)=>{
+   const f={...old,data:old.data.slice()};shaft(f,x,y);return f;
+ };
+ function settle(g:DartArrivalPermit,count:number,photo:TemporalFrame,start:number,id:number) {
+   for(let i=0;i<8;i++)g.observe('delayed',count,photo,id+i,start+i*100,roi);
+ }
+ it('keeps distinct arrival snapshots when no model score is available until all three have landed',()=>{
+   const gate=new DartArrivalPermit(),empty=board();
+   const a=make(empty,50,70),b=make(a,65,125),c=make(b,95,180);
+   settle(gate,0,empty,1000,1);
+   settle(gate,0,a,1800,9);
+   settle(gate,0,b,2800,17);
+   settle(gate,0,c,3800,25);
+   expect(gate.bufferedCount).toBe(3);
+   const one=tip(440000,400000),two=tip(600000,510000),three=tip(780000,670000);
+   const projection=(t:BoardTip)=>t===one?[.25,.273]:t===two?[.31,.488]:[.42,.703];
+   const all=[three,two,one],known:BoardTip[]=[];
+   for(const [index,expected] of [one,two,three].entries()){
+     const when=8000+index*1000;
+     const support=arrivalTipSupport(gate.beforePhoto,gate.impactPhoto,projection);
+     const chosen=gate.choose(all,known,support);
+     expect(chosen).toEqual(expected);
+     expect(gate.reserve('delayed',index,when,chosen!)).toBe(true);
+     gate.acknowledge('delayed',index+1);
+     known.push(expected);
+     expect(gate.bufferedCount).toBe(2-index);
+   }
+   expect(gate.available('delayed',3,12000)).toBe(false);
+ });
+ it('does not retain buffered scores across a new visit or broad retrieval motion',()=>{
+   const gate=new DartArrivalPermit(),empty=board(),a=make(empty,50,70),b=make(a,65,125);
+   settle(gate,0,empty,1000,1);settle(gate,0,a,1800,9);settle(gate,0,b,2800,17);
+   expect(gate.bufferedCount).toBe(2);
+   settle(gate,0,board(220),3800,25);
+   expect(gate.bufferedCount).toBe(0);
+   gate.acknowledge('other',0);
+   expect(gate.available('other',0,5000)).toBe(false);
+ });
+});
