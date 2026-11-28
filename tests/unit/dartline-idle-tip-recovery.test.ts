@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { IdleTipRecovery, IDLE_RECOVERY_INTERVAL_MS } from '../../src/client/lib/idleTipRecovery';
+import { IdleTipRecovery, IndependentViewTipRecovery, shouldProbeContrast, IDLE_RECOVERY_INTERVAL_MS } from '../../src/client/lib/idleTipRecovery';
 import type { BoardTip } from '../../src/shared/vision/types';
 const tip=(x:number,y=500000,confidence=.92):BoardTip=>({x,y,confidence});
 
@@ -139,4 +139,42 @@ describe('retry after downstream arbitration or a lost socket report',()=>{
    gate.reset();
    expect(gate.retryConfirmed(5800)).toEqual([]);
  });
+});
+
+describe('independent raw and contrast-enhanced recovery',()=>{
+  it('confirms a dark-only tip across two raw misses without lowering its confidence threshold',()=>{
+    const recovery=new IndependentViewTipRecovery();
+    expect(recovery.observe([tip(560000)],1000,true)).toEqual([]);
+    expect(recovery.observe([],1450,false)).toEqual([]);
+    expect(recovery.observe([],1900,false)).toEqual([]);
+    expect(recovery.observe([tip(560500)],2350,true)).toHaveLength(1);
+  });
+  it('keeps the three-sighting requirement for weak contrast-only detections',()=>{
+    const recovery=new IndependentViewTipRecovery();
+    expect(recovery.observe([tip(560000,500000,.62)],1000,true)).toEqual([]);
+    recovery.observe([],1450,false);
+    expect(recovery.observe([tip(560500,500000,.63)],1900,true)).toEqual([]);
+    recovery.observe([],2350,false);
+    expect(recovery.observe([tip(560300,500000,.62)],2800,true)).toHaveLength(1);
+  });
+  it('does not let contrast misses erase raw tip evidence',()=>{
+    const recovery=new IndependentViewTipRecovery();
+    expect(recovery.observe([tip(560000)],1000)).toEqual([]);
+    recovery.observe([],1450,true);
+    recovery.observe([],1900,true);
+    expect(recovery.observe([tip(560500)],2350)).toHaveLength(1);
+  });
+  it('clears both histories on visit reset, without promoting a single shadow sighting',()=>{
+    const recovery=new IndependentViewTipRecovery();
+    recovery.observe([tip(560000)],1000);
+    recovery.observe([tip(560000)],1450,true);
+    recovery.reset();
+    expect(recovery.observe([tip(560000)],1900,true)).toEqual([]);
+    expect(recovery.observe([tip(560000)],2350)).toEqual([]);
+  });
+  it('permits contrast scans even without a witnessed impact and prioritizes ordinary confirmation',()=>{
+    expect([0,1,2,3,4,5].filter(i=>shouldProbeContrast(i,false,false))).toEqual([2,5]);
+    expect([0,1,2,3,4,5].filter(i=>shouldProbeContrast(i,true,false))).toEqual([1,3,5]);
+    expect(shouldProbeContrast(5,true,true)).toBe(false);
+  });
 });
