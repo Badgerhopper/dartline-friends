@@ -296,3 +296,19 @@ describe('one physical impact, one acknowledged score',()=>{
    expect(g.available('new',0,2500)).toBe(false);
  });
 });
+
+it('recovers a thin visible arrival only with distinct corroborating model photos and consumes that event',()=>{
+ const permit=new DartArrivalPermit(),a=board(),b=board();
+ for(let y=121;y<125;y++)for(let x=120;x<126;x++){
+   const k=(y*W+x)*4;b.data[k]=240;b.data[k+1]=200;b.data[k+2]=50;
+ }
+ const t=tip(600000),project=()=>[.48,.48],clone={...b,data:b.data.slice()};
+ permit.acknowledge('v',1);
+ expect(permit.recoverLocatedArrival('v',1,1000,a,b,t,[],project)).toBe(false);
+ expect(permit.recoverLocatedArrival('v',1,1400,a,b,t,[],project)).toBe(false);
+ expect(permit.recoverLocatedArrival('v',1,1800,a,clone,t,[],project)).toBe(true);
+ expect(permit.reserve('v',1,1800,t)).toBe(true);
+ permit.acknowledge('v',2);
+ expect(permit.recoverLocatedArrival('v',2,2400,b,clone,tip(700000),[t],project)).toBe(false);
+ expect(permit.available('v',2,2400)).toBe(false);
+});
