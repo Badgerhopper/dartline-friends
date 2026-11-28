@@ -338,8 +338,13 @@ export class DartArrivalPermit {
     this.earlier=this.previous;this.previous=frame;
     if(!before)return;
     if(this.permitAt&&now-this.permitAt>(this.persistent?20000:4500)){
-      this.permitAt=0;this.claimed=null;this.before=null;this.persistent=false;
-      this.eventPhoto=null;this.queued=[];this.queuedHead=false;
+      // An expired ambiguous event cannot erase later independently
+      // witnessed darts. Promote the next event, but require its own
+      // localized model support before it may occupy a score slot.
+      const next=this.queued.shift();
+      this.permitAt=next?.at??0;this.claimed=null;this.before=next?.before??null;
+      this.persistent=next?.persistent??false;this.eventPhoto=next?.after??null;
+      this.queuedHead=!!next;this.recovery=null;
     }
     const strict=localColorResidual(before,frame,region,26,2);
     // The original broad-motion veto still applies. Only recover a
