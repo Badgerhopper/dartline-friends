@@ -415,7 +415,7 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       '      inferenceMs: Math.round(vision.frame?.ms ?? 0),',
       """      inferenceMs: Math.round(vision.frame?.ms ?? 0),
       cameraTrace: [
-        'Scorer v6.4.2 | '+status+' | '+view,
+        'Scorer v6.4.3 | '+status+' | '+view,
         'Camera '+(vision.cameraActive?'on':'off')+' | scoring '+scoring,
         'Context '+(visitContext.current.key?'present':'MISSING')+
           ' | active '+visitContext.current.active+
@@ -465,12 +465,12 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       """      <details className="dartline-hud-slot-hint" style={{display:'block',textAlign:'left',padding:8}}>
         <summary>Camera Diagnostics · {cameraReport?.inferenceMs??0} ms AI</summary>
         <pre style={{whiteSpace:'pre-wrap',textAlign:'left',fontSize:12}}>{[
-          'HUD v6.4.2 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
+          'HUD v6.4.3 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
           cameraReport?'Health received | scoring '+cameraReport.scoring:'No camera health received',
           ...(cameraReport?.cameraTrace?.length?cameraReport.cameraTrace:['No scorer trace received'])
         ].join('\\n')}</pre>
         <button type="button" onClick={()=>void navigator.clipboard?.writeText([
-          'HUD v6.4.2 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
+          'HUD v6.4.3 | local turn '+ownsVisit+' | darts '+darts.length+' | auto-submit '+autoTakeout,
           cameraReport?'Health received | scoring '+cameraReport.scoring:'No camera health received',
           ...(cameraReport?.cameraTrace??['No scorer trace received'])
         ].join('\\n')).catch(()=>{})}>Copy diagnostics</button>
@@ -708,8 +708,85 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
   }
   session.addTips(client.deviceId, tips);""")
 
+    # One authority for normal scoring. Feed all located scans through
+    # the same confirmation tracker; do not let the motion callback race
+    # the idle tracker or automatically score a guessed silhouette.
+    patch(scorer,
+      """        const recoveryNow=Date.now();
+        let recovered=idleTipRecovery.current.observe(relaxed.tips,recoveryNow);
+        if(!recovered.length && relaxed.tips.length)
+          recovered=idleTipRecovery.current.retryConfirmed(recoveryNow);""",
+      """        // This is the same current-frame candidate set consumed by
+        // the primary path. Confirmation happens at the common boundary.
+        const recovered=relaxed.tips;""")
+    patch(scorer,
+      '  const sceneGate=useRef(new ScoringSceneGate());',
+      '  const sceneGate=useRef(new ScoringSceneGate());\n  const confirmedModel=useRef(new IdleTipRecovery());')
+    patch(scorer,
+      """    if(!takeoutExclusive.current&&!tips.some(t=>t.estimate)){
+      const confirmed=outerMissConfirmation.current.filter(tips,scoringVisitKey.current,""",
+      """    if(visitContext.current.active && !takeoutExclusive.current && !tips.some(t=>t.estimate)){
+      const frame=vision.frameRef.current;
+      if(!frame?.result)return;
+      // Use the actual located model detections, not the legacy combined
+      // strict-plus-rescued set that could include an earlier observation.
+      const runtime=vision.runtimeRef.current;
+      if(!runtime)return;
+      const observed=recoverBoard(frame.keypoints,vision.settings.boardThreshold,
+        Math.min(vision.settings.tipThreshold,RELAXED_TIP_THRESHOLD),runtime.lensCalibration);
+      if(!observed)return;
+      const current=observed.tips.filter(t=>boardImpactRegion(t.x,t.y)!=='outside');
+      const now=Date.now();
+      let stable=confirmedModel.current.observe(current,now);
+      if(!stable.length)stable=confirmedModel.current.retryConfirmed(now);
+      // Do not publish a historical missing tip alongside a new one.
+      tips=stable.filter(t=>current.some(c=>Math.hypot(t.x-c.x,t.y-c.y)<14500));
+      if(!tips.length)return;
+    }
+    if(!takeoutExclusive.current&&!tips.some(t=>t.estimate)){
+      const confirmed=outerMissConfirmation.current.filter(tips,scoringVisitKey.current,""")
+    patch(scorer,
+      '        visualScoringDeduper.current.reset();',
+      '        visualScoringDeduper.current.reset();\n        confirmedModel.current.reset();\n        deferredEstimate.current=null;')
+    # Never let retrieval state from a finished turn disable the next one.
+    # A later heartbeat may rearm only when the current visit is full.
+    patch(scorer,
+      '        const enabled=event.data.armed === true;',
+      '        const enabled=event.data.armed === true && visitContext.current.dartsRecorded===3;')
+    patch(scorer,
+      '      if(old.key!==msg.key||old.active!==msg.active)visitBoundaryAt.current=Date.now();',
+      """      if(old.key!==msg.key||old.active!==msg.active)visitBoundaryAt.current=Date.now();
+      if(msg.dartsRecorded<3||!msg.active){
+        takeoutExclusive.current=false;
+        setTakeoutMonitorArmed(false);
+        vision.runtimeRef.current?.setRetrieving(false);
+        photoTakeoutPriority.current=false;
+      }""")
+    # Use the latest actual count to resume the same serialized inference
+    # loop even if React's retrieval boolean has not yet rerendered.
+    patch(scorer,
+      '        takeoutMonitorArmed, hint:ctx,',
+      '        takeoutMonitorArmed:takeoutExclusive.current, hint:ctx,')
+    # Low confidence inferred tip positions are useful as suggestions, but
+    # must not create a phantom third dart. Normal model confirmations own
+    # automatic score acceptance. Keep the existing manual estimate UI.
+    patch(scorer,
+      """        else if(now-pendingEstimate.at>=700){
+          latestOnTips.current([pendingEstimate.tip],0);
+          // Retry only if the authoritative count has not moved. The shared
+          // scene gate and server count check prevent a second acceptance.
+        }""",
+      """        else if(now-pendingEstimate.at>=950){
+          const tip=pendingEstimate.tip;
+          if(window.parent!==window)
+            window.parent.postMessage({type:'dartline:temporal-guess',
+              visitKey:ctx.key,x:tip.x,y:tip.y,
+              label:scoreFromBoardCoords(tip.x,tip.y).label,
+              confidence:tip.confidence,obscured:true},window.location.origin);
+          deferredEstimate.current=null;
+        }""")
     (root/'src/client/public/dartline-build.txt').write_text(
-      'dartline-v6.4.2-local-color-registration-RC\n',
+      'dartline-v6.4.3-confirmed-model-RC\n',
       encoding='utf-8')
     print('DartLine v6 DRAFT physical board-only MISS recognition enabled')
 
