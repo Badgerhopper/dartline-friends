@@ -33,6 +33,11 @@ for(const mode of ['normal','dark','rapid'] as const){
    try{sessionStorage.setItem('instadarts_e2e','1');}catch{}
  });
  try{
+   await page.addInitScript(()=>{
+     window.addEventListener('dartline:visit-context',e=>{
+       (window as any).__dartlineVisit=(e as CustomEvent).detail;
+     });
+   });
    await page.goto('/?e2e=1');
    await page.getByRole('button',{name:'Use this iPhone as the scoring camera',exact:true}).click();
    const iframe=page.locator('iframe[title="DartLine scoring camera"]');
@@ -64,9 +69,32 @@ for(const mode of ['normal','dark','rapid'] as const){
    },name);
    const slots=hud.locator('.dartline-hud-dart strong');
    const score=hud.locator('.dartline-hud-primary strong');
+   if(mode==='normal'){
+     // Validate UI behavior separately from neural model accuracy.
+     // Inject candidate alternatives for this empty, current slot.
+     const emit=async(x:number,y:number,slot:number)=>page.evaluate(({x,y,slot})=>{
+       const ctx=(window as any).__dartlineVisit;
+       window.dispatchEvent(new CustomEvent('dartline:temporal-guess',{detail:{
+         visitKey:ctx.key,slot,x,y,confidence:.75,obscured:true
+       }}));
+     },{x,y,slot});
+     const panel=hud.locator('.dartline-hud-temporal-guess');
+     await emit(500000,220000,0);
+     await expect(panel.getByRole('button',{name:'S20',exact:true})).toBeVisible();
+     await emit(500000,780000,0);
+     await expect(panel.getByRole('button',{name:'S20',exact:true})).toBeVisible();
+     await expect(panel.getByRole('button',{name:'S3',exact:true})).toBeVisible();
+     await emit(500000,500000,1);
+     await expect(panel.getByRole('button',{name:'DB',exact:true})).toHaveCount(0);
+     await panel.getByRole('button',{name:'Dismiss',exact:true}).click();
+     await emit(500000,220000,0);
+     await expect(panel).toHaveCount(0);
+     console.log('STABLE_GUESS_UI_PASSED');
+   }
    for(let round=0;round<(mode==='normal'?3:mode==='dark'?2:2);round++){
      await expect(slots).toHaveText(['—','—','—']);
      for(const [index,name] of ['one','two','three'].entries()){
+       const thrownAt=Date.now();
        await scene(name);
        if(mode==='rapid'){
          // Throw at a fixed cadence even when the previous score has
@@ -74,6 +102,7 @@ for(const mode of ['normal','dark','rapid'] as const){
          await page.waitForTimeout(1100);
        }else{
          await expect.poll(async()=> (await slots.allTextContents()).filter(x=>x!=='—').length,{timeout:12000}).toBe(index+1);
+         console.log('DART_REPLAY_LATENCY_MS',mode,round,index,Date.now()-thrownAt);
          const stable=await slots.allTextContents();
          await page.waitForTimeout(1400);
          await expect(slots).toHaveText(stable);
