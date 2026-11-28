@@ -106,6 +106,8 @@ export class VisualScoringDeduper {
  * Busy/stale inference is not consumed as positive evidence.
  */
 export class RapidVisualRecovery {
+  constructor(private readonly fastGap=RAPID_RECOVERY_FAST_GAP_MS,
+    private readonly normalGap=RAPID_RECOVERY_NORMAL_GAP_MS){}
   private lastCompleted=0;
   private fastRemaining=0;
   private lastHint=0;
@@ -122,7 +124,7 @@ export class RapidVisualRecovery {
     if(this.fastRemaining>0 && now-this.lastHint>RAPID_RECOVERY_HINT_LIFETIME_MS)
       this.fastRemaining=0;
     const gap=this.fastRemaining>0
-      ? RAPID_RECOVERY_FAST_GAP_MS:RAPID_RECOVERY_NORMAL_GAP_MS;
+      ? this.fastGap:this.normalGap;
     return !this.lastCompleted || now-this.lastCompleted>=gap;
   }
   finished(now:number,completed:boolean):void {
@@ -162,6 +164,7 @@ export class ScoringSceneGate {
     if(key!==this.key){this.reset();this.key=key;}
     if(this.count===0&&!this.pending)this.accepted=frame;
   }
+  get acceptedPhoto():TemporalFrame|null{return this.accepted;}
   private arrival(before:TemporalFrame,after:TemporalFrame,moreTips:boolean):boolean {
     const changed=boardImageChangedFraction(before,after,this.region);
     // Strong silhouette evidence is independent of tip separation. A
@@ -175,10 +178,10 @@ export class ScoringSceneGate {
     return Boolean(detectTemporalDart(before,after,undefined,this.region)) ||
       (moreTips&&changed>=0.0015&&changed<0.12);
   }
-  allow(key:string,count:number,tips:BoardTip[],photo:TemporalFrame|null,now:number):boolean {
+  allow(key:string,count:number,tips:BoardTip[],photo:TemporalFrame|null,now:number,localEvidence=false):boolean {
     this.acknowledge(key,count);
     if(!key||!tips.length||count>=3||!photo||!Number.isFinite(now))return false;
-    if(this.accepted&&!this.arrival(this.accepted,photo,tips.length>count)){
+    if(this.accepted&&!localEvidence&&!this.arrival(this.accepted,photo,tips.length>count)){
       // A stable, independently repeated FULL model set can establish a
       // genuine increased physical count even after a larger pose shift.
       // Never use this escape hatch for same-count jitter or a shaft guess.
