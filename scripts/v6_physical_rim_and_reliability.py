@@ -760,6 +760,11 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
     patch(scorer,
       '        visualScoringDeduper.current.reset();',
       '        visualScoringDeduper.current.reset();\n        confirmedModel.current.reset();\n        confirmedModelFrame.current=null;\n        deferredEstimate.current=null;')
+    patch(scorer,
+      '        if (recovered.length && eligible() &&',
+      '        if ((recovered.length || visitContext.current.active) && eligible() &&')
+    # A new current empty scan must reset the confirmation history, but
+    # may never escape as a takeout vote during an incomplete visit.
     # Never let retrieval state from a finished turn disable the next one.
     # A later heartbeat may rearm only when the current visit is full.
     patch(scorer,
