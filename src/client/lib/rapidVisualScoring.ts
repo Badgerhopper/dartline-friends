@@ -300,15 +300,16 @@ export class DartArrivalPermit {
   private permitAt=0;
   private before:TemporalFrame|null=null;
   private claimed:BoardTip|null=null;
+  private persistent=false;
   reset():void {
     this.key='';this.count=0;this.previous=null;this.earlier=null;
     this.frameId=-1;this.sampleAt=0;this.lastChange=0;this.began=0;
-    this.peak=0;this.blockedUntil=0;this.permitAt=0;this.before=null;this.claimed=null;
+    this.peak=0;this.blockedUntil=0;this.permitAt=0;this.before=null;this.claimed=null;this.persistent=false;
   }
   acknowledge(key:string,count:number):void {
     if(key!==this.key||count<this.count){this.reset();this.key=key;this.count=count;return;}
     if(count>this.count){
-      this.permitAt=0;this.claimed=null;this.began=0;this.peak=0;this.before=null;
+      this.permitAt=0;this.claimed=null;this.began=0;this.peak=0;this.before=null;this.persistent=false;
       this.count=count;this.blockedUntil=Math.max(this.blockedUntil,this.sampleAt+300);
     }
   }
@@ -321,12 +322,12 @@ export class DartArrivalPermit {
     this.earlier=this.previous;this.previous=frame;
     if(!before)return;
     if(this.permitAt&&now-this.permitAt>4500){
-      this.permitAt=0;this.claimed=null;this.before=null;
+      this.permitAt=0;this.claimed=null;this.before=null;this.persistent=false;
     }
     const change=localColorResidual(before,frame,region,26,2);
     if(change.fraction>.022||change.largest>280){
       this.began=0;this.peak=0;this.blockedUntil=now+700;
-      if(!this.claimed){this.permitAt=0;this.before=null;}
+      if(!this.claimed){this.permitAt=0;this.before=null;this.persistent=false;}
       return;
     }
     if(now<this.blockedUntil)return;
@@ -342,7 +343,10 @@ export class DartArrivalPermit {
     if(this.began&&now-this.lastChange>=280){
       if(!this.permitAt&&!this.claimed&&this.peak>=26&&this.before){
         const lasting=localColorResidual(this.before,frame,region,26,2);
-        if(lasting.largest>=24&&lasting.fraction<.06)this.permitAt=now;
+        if(lasting.fraction<.06){
+          this.permitAt=now;
+          this.persistent=lasting.largest>=24;
+        }
       }
       this.began=0;this.peak=0;
     }
@@ -354,6 +358,7 @@ export class DartArrivalPermit {
   age(now:number):number {return this.permitAt?now-this.permitAt:0;}
   get beforePhoto():TemporalFrame|null{return this.before;}
   get pending():boolean{return this.claimed!==null;}
+  get hasPersistentForeground():boolean{return this.persistent;}
   /** Match existing tips one-to-one before selecting a single new score.
    * Never promote the remaining candidates from this event on a later scan. */
   choose(tips:readonly BoardTip[],known:readonly {x:number;y:number}[]):BoardTip|null {
