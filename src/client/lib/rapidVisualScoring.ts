@@ -276,3 +276,76 @@ export function localTipArrival(before:TemporalFrame|null,after:TemporalFrame|nu
     return false;
   });
 }
+
+/**
+ * A throw is an EVENT, not a different interpretation of a still photo.
+ * Measure the short-lived coherent change between successive decoded
+ * camera frames. A continuous motion burst earns at most one permit.
+ * An acknowledged score consumes the permit; a new coordinate on the
+ * same stationary board cannot earn another. Long/large hand movement
+ * cancels the burst. The thresholds are conservative, so an undetected
+ * event requires manual correction rather than an invented extra throw.
+ */
+export class DartArrivalPermit {
+  private key='';
+  private count=0;
+  private previous:TemporalFrame|null=null;
+  private earlier:TemporalFrame|null=null;
+  private frameId=-1;
+  private sampleAt=0;
+  private lastChange=0;
+  private began=0;
+  private peak=0;
+  private blockedUntil=0;
+  private permitAt=0;
+  private reserved=false;
+  reset():void {
+    this.key='';this.count=0;this.previous=null;this.earlier=null;
+    this.frameId=-1;this.sampleAt=0;this.lastChange=0;this.began=0;
+    this.peak=0;this.blockedUntil=0;this.permitAt=0;this.reserved=false;
+  }
+  acknowledge(key:string,count:number):void {
+    if(key!==this.key||count<this.count){this.reset();this.key=key;this.count=count;return;}
+    if(count>this.count){
+      this.permitAt=0;this.reserved=false;this.began=0;this.peak=0;
+      this.count=count;
+    }
+  }
+  observe(key:string,count:number,frame:TemporalFrame,id:number,now:number,region:Uint8Array|null):void {
+    this.acknowledge(key,count);
+    if(!key||count>=3||!region||!Number.isFinite(id)||id===this.frameId||
+      now-this.sampleAt<90)return;
+    this.frameId=id;this.sampleAt=now;
+    const before=this.earlier??this.previous;
+    this.earlier=this.previous;this.previous=frame;
+    if(!before)return;
+    const change=localColorResidual(before,frame,region,26,2);
+    // Hands, camera bumps and long retrieval bursts cannot become arrivals.
+    if(change.fraction>.022||change.largest>280){
+      this.began=0;this.peak=0;this.blockedUntil=now+700;
+      if(!this.reserved)this.permitAt=0;
+      return;
+    }
+    if(now<this.blockedUntil)return;
+    if(change.largest>=30){
+      if(!this.began)this.began=now;
+      this.lastChange=now;this.peak=Math.max(this.peak,change.largest);
+      if(now-this.began>750){this.began=0;this.peak=0;this.blockedUntil=now+700;}
+      return;
+    }
+    if(this.began&&now-this.lastChange>=280){
+      if(!this.permitAt&&!this.reserved&&this.peak>=30)this.permitAt=now;
+      this.began=0;this.peak=0;
+    }
+  }
+  available(key:string,count:number,now:number):boolean {
+    return key===this.key&&count===this.count&&this.permitAt>0&&
+      now-this.permitAt<=4500&&now>=this.blockedUntil&&!this.began;
+  }
+  reserve(key:string,count:number,now:number):boolean {
+    if(!this.available(key,count,now))return false;
+    this.reserved=true;return true;
+  }
+  // Do not create another permit by rescanning the same scene.
+  get pending():boolean{return this.reserved;}
+}
