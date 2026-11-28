@@ -1404,6 +1404,63 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       '        arrivalPermit.current.bufferedCount>0 && recoveryStats.current.completed%4===3;',
       """        shouldProbeContrast(recoveryStats.current.completed,arrivalPermit.current.bufferedCount>0,
           Date.now()-lastRawCandidateAt.current<1400);""")
+    # Real phone diagnostic: 3 raw / 1 eligible / 1 confirmed, count 2,
+    # no pending impact. Do not discard weak observations before tracking;
+    # only allow an independently confirmed newcomer to pass the physical
+    # evidence gate. Existing weak tips also help identify old darts.
+    patch(scorer,
+      """      const current=observed.tips.filter(t=>boardImpactRegion(t.x,t.y)!=='outside' &&
+        (t.confidence>=RELAXED_TIP_THRESHOLD ||
+          (inverse && acknowledgedTips.current.length===visitContext.current.dartsRecorded &&
+           localTipArrival(arrivalPermit.current.beforePhoto??sceneGate.current.acceptedPhoto,frame.temporalPhoto??null,[t],
+             acknowledgedTips.current,p=>boardToNormalized([p.x,p.y],inverse,
+               sliderValueToLensK1(runtime.lensCalibration)),.30))));""",
+      """      const current=observed.tips.filter(t=>boardImpactRegion(t.x,t.y)!=='outside' && t.confidence>=.30);""")
+    # Only a plausible new raw tip may defer contrast rescues. Old tip
+    # jitter and unsupported low-confidence predictions cannot starve them.
+    patch(scorer,
+      """      if(!shadow && current.some(t=>acknowledgedTips.current.every(k=>
+        Math.hypot(k.x-t.x,k.y-t.y)>14500)))lastRawCandidateAt.current=now;""",
+      """      if(!shadow && current.some(t=>t.confidence>=.65 && acknowledgedTips.current.every(k=>
+        Math.hypot(k.x-t.x,k.y-t.y)>30000)))lastRawCandidateAt.current=now;""")
+    # Local evidence must belong to the actual candidate being published,
+    # not just any tip in the batch. The known-tip assignment still runs
+    # on every confirmed tip before filtering the unmatched newcomers.
+    patch(scorer,
+      """      const local=Boolean(inverse && runtime && !estimated &&
+        acknowledgedTips.current.length===ctx.dartsRecorded &&
+        localTipArrival(sceneGate.current.acceptedPhoto,photo,tips,acknowledgedTips.current,
+          t=>boardToNormalized([t.x,t.y],inverse,sliderValueToLensK1(runtime.lensCalibration)),.30));""",
+      """      const hasLocal=(tip:BoardTip)=>Boolean(inverse && runtime && !estimated &&
+        acknowledgedTips.current.length===ctx.dartsRecorded &&
+        localTipArrival(arrivalPermit.current.beforePhoto??sceneGate.current.acceptedPhoto,
+          photo,[tip],acknowledgedTips.current,
+          t=>boardToNormalized([t.x,t.y],inverse,sliderValueToLensK1(runtime.lensCalibration)),.30));""")
+    patch(scorer,
+      '      const chosen=arrivalPermit.current.choose(tips,acknowledgedTips.current,support);',
+      """      const witnessed=arrivalPermit.current.available(ctx.key,ctx.dartsRecorded,when);
+      const chosen=arrivalPermit.current.choose(tips,acknowledgedTips.current,support,
+        t=>estimated || (witnessed && t.confidence>=.50 &&
+          (boardImpactRegion(t.x,t.y)!=='miss' || t.confidence>=.80)) || hasLocal(t));""")
+    patch(scorer,
+      """      if((estimated && !verifiedEstimate) ||
+         (!estimated && chosen.confidence<.50 && !local) ||
+         (!estimated && boardImpactRegion(chosen.x,chosen.y)==='miss' && chosen.confidence<.80 && !local))return;""",
+      """      const local=hasLocal(chosen);
+      if((estimated && !verifiedEstimate) ||
+         (!estimated && chosen.confidence<.50 && !local) ||
+         (!estimated && boardImpactRegion(chosen.x,chosen.y)==='miss' && chosen.confidence<.80 && !local)){
+        trace('Score suppressed: chosen tip lacks local corroboration');return;
+      }""")
+    # Add actionable stage detail without transmitting camera pixels.
+    patch(scorer,
+      """      trace('Recognition: '+observed.tips.length+' raw, '+current.length+
+        ' eligible, '+stable.length+' confirmed; '+arrivalPermit.current.bufferedCount+' pending impacts');""",
+      """      trace('Recognition: '+observed.tips.length+' raw, '+current.length+
+        ' tracked, '+stable.length+' confirmed; '+arrivalPermit.current.bufferedCount+' pending impacts; '+Math.round(frame.ms)+'ms '+(shadow?'contrast':'raw'));
+      trace('Candidates: '+current.map(t=>scoreFromBoardCoords(t.x,t.y).label+
+        '@'+t.confidence.toFixed(2)+(acknowledgedTips.current.some(k=>
+        Math.hypot(k.x-t.x,k.y-t.y)<14500)?' old':' new')).join(', '));""")
     (root/'src/client/public/dartline-build.txt').write_text(
       'dartline-v6.4.10-independent-contrast-RC\n',
       encoding='utf-8')
