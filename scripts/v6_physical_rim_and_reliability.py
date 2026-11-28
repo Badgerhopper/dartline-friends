@@ -721,13 +721,14 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
         const recovered=relaxed.tips;""")
     patch(scorer,
       '  const sceneGate=useRef(new ScoringSceneGate());',
-      '  const sceneGate=useRef(new ScoringSceneGate());\n  const confirmedModel=useRef(new IdleTipRecovery());')
+      '  const sceneGate=useRef(new ScoringSceneGate());\n  const confirmedModel=useRef(new IdleTipRecovery());\n  const confirmedModelFrame=useRef<unknown>(null);\n  const requestedTakeout=useRef(false);')
     patch(scorer,
       """    if(!takeoutExclusive.current&&!tips.some(t=>t.estimate)){
       const confirmed=outerMissConfirmation.current.filter(tips,scoringVisitKey.current,""",
       """    if(visitContext.current.active && !takeoutExclusive.current && !tips.some(t=>t.estimate)){
       const frame=vision.frameRef.current;
-      if(!frame?.result)return;
+      if(!frame?.result||frame===confirmedModelFrame.current)return;
+      confirmedModelFrame.current=frame;
       // Use the actual located model detections, not the legacy combined
       // strict-plus-rescued set that could include an earlier observation.
       const runtime=vision.runtimeRef.current;
@@ -740,28 +741,38 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       let stable=confirmedModel.current.observe(current,now);
       if(!stable.length)stable=confirmedModel.current.retryConfirmed(now);
       // Do not publish a historical missing tip alongside a new one.
-      tips=stable.filter(t=>current.some(c=>Math.hypot(t.x-c.x,t.y-c.y)<14500));
+      // Match each candidate to a different current tip, so an intermittent
+      // older observation cannot reuse the sole currently visible keypoint.
+      const used=new Set<number>();
+      tips=stable.filter(t=>{
+        let index=-1,dist=14500;
+        for(let i=0;i<current.length;i++){
+          const d=Math.hypot(t.x-current[i].x,t.y-current[i].y);
+          if(!used.has(i)&&d<dist){index=i;dist=d;}
+        }
+        if(index<0)return false;
+        used.add(index);return true;
+      });
       if(!tips.length)return;
     }
     if(!takeoutExclusive.current&&!tips.some(t=>t.estimate)){
       const confirmed=outerMissConfirmation.current.filter(tips,scoringVisitKey.current,""")
     patch(scorer,
       '        visualScoringDeduper.current.reset();',
-      '        visualScoringDeduper.current.reset();\n        confirmedModel.current.reset();\n        deferredEstimate.current=null;')
+      '        visualScoringDeduper.current.reset();\n        confirmedModel.current.reset();\n        confirmedModelFrame.current=null;\n        deferredEstimate.current=null;')
     # Never let retrieval state from a finished turn disable the next one.
     # A later heartbeat may rearm only when the current visit is full.
     patch(scorer,
       '        const enabled=event.data.armed === true;',
-      '        const enabled=event.data.armed === true && visitContext.current.dartsRecorded===3;')
+      '        requestedTakeout.current=event.data.armed === true;\n        const enabled=requestedTakeout.current && visitContext.current.dartsRecorded===3;')
     patch(scorer,
       '      if(old.key!==msg.key||old.active!==msg.active)visitBoundaryAt.current=Date.now();',
       """      if(old.key!==msg.key||old.active!==msg.active)visitBoundaryAt.current=Date.now();
-      if(msg.dartsRecorded<3||!msg.active){
-        takeoutExclusive.current=false;
-        setTakeoutMonitorArmed(false);
-        vision.runtimeRef.current?.setRetrieving(false);
-        photoTakeoutPriority.current=false;
-      }""")
+      const retrieving=msg.active && msg.dartsRecorded===3 && requestedTakeout.current;
+      takeoutExclusive.current=retrieving;
+      setTakeoutMonitorArmed(retrieving);
+      vision.runtimeRef.current?.setRetrieving(retrieving);
+      if(!retrieving)photoTakeoutPriority.current=false;""")
     # Use the latest actual count to resume the same serialized inference
     # loop even if React's retrieval boolean has not yet rerendered.
     patch(scorer,
