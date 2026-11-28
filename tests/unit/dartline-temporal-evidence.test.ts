@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {detectTemporalDart,localColorResidual,TemporalDartTracker,extrapolateOccludedTip,type TemporalFrame,type TemporalGuess} from '../../src/client/lib/temporalDartEvidence';
+import {detectTemporalDart,detectFragmentedArrival,PersistentDartEvidence,localColorResidual,TemporalDartTracker,extrapolateOccludedTip,type TemporalFrame,type TemporalGuess} from '../../src/client/lib/temporalDartEvidence';
 const W=256,H=256;
 function blank(value=90):TemporalFrame {
   const data=new Uint8Array(W*H*4);
@@ -174,5 +174,47 @@ describe('local registration of real-camera-like patterned scenes',()=>{
    expect(localColorResidual(a,b).largest).toBeLessThan(26);
    expect(localColorResidual(a,full).largest).toBeGreaterThanOrEqual(26);
    expect(localColorResidual(full,b).fraction).toBeLessThan(.025);
+ });
+});
+
+describe('persistent physical arrivals when the neural model cannot see a tip',()=>{
+ function separated(frame:TemporalFrame,x:number,y:number){
+   for(let i=0;i<11;i++)dot(frame,x+i,y,1);
+   for(let i=18;i<26;i++)dot(frame,x+i,y,4);
+ }
+ it('joins a separated barrel/flight while keeping the estimate at the narrow end',()=>{
+   const empty=blank(),full=blank();separated(full,58,90);
+   const g=detectFragmentedArrival(empty,full,empty,null);
+   expect(g).not.toBeNull();
+   expect(g!.x*W).toBeLessThan(68);
+   expect(g!.length).toBeGreaterThan(20);
+ });
+ it('requires fresh consistent frames and does not count the same shaft after acknowledgment',()=>{
+   const empty=blank(),full=blank();separated(full,58,90);
+   const gate=new PersistentDartEvidence(),label=()=> 'S20';
+   expect(gate.observe('v',0,empty,full,empty,null,1,1000,undefined,label)).toBeNull();
+   expect(gate.observe('v',0,empty,full,empty,null,1,1500,undefined,label)).toBeNull();
+   expect(gate.observe('v',0,empty,full,empty,null,2,1500,undefined,label)).toBeNull();
+   expect(gate.observe('v',0,empty,full,empty,null,3,1850,undefined,label)).not.toBeNull();
+   expect(gate.observe('v',1,full,full,empty,null,4,2200,undefined,label)).toBeNull();
+   expect(gate.observe('v',1,full,full,empty,null,5,2500,undefined,label)).toBeNull();
+   expect(gate.observe('v',1,full,empty,empty,null,6,2900,undefined,label)).toBeNull();
+ });
+ it('can recover a nearby additional shaft even though the known tip remains in the photo',()=>{
+   const empty=blank(),first=blank(),second=blank();
+   separated(first,58,90);separated(second,58,90);separated(second,63,104);
+   const gate=new PersistentDartEvidence();
+   expect(gate.observe('v',1,first,second,empty,null,1,1000)).toBeNull();
+   expect(gate.observe('v',1,first,second,empty,null,2,1450)).toBeNull();
+   expect(gate.observe('v',1,first,second,empty,null,3,1900)).not.toBeNull();
+ });
+ it('does not auto-estimate when the projected scoring bed changes or a hand covers the board',()=>{
+   const empty=blank(),full=blank(),hand=blank();separated(full,58,90);covers(hand,40,40,150,150);
+   const gate=new PersistentDartEvidence();
+   gate.observe('v',0,empty,full,empty,null,1,1000,undefined,()=> 'S20');
+   gate.observe('v',0,empty,full,empty,null,2,1450,undefined,()=> 'T20');
+   expect(gate.observe('v',0,empty,full,empty,null,3,1900,undefined,()=> 'S20')).toBeNull();
+   expect(gate.observe('v',0,empty,hand,empty,null,4,2300)).toBeNull();
+   expect(gate.observe('v',0,empty,full,null,null,5,2700)).toBeNull();
  });
 });
