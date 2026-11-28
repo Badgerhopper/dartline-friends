@@ -49,3 +49,21 @@ describe('DartLine opt-in verified board-clear auto-submit',()=>{
     expect(g.observe(true,3,2000)).toBe(false);
   });
 });
+
+it('accepts a locked one- or two-dart bust only after independent empty confirmations',()=>{
+  for(const count of [1,2]){
+    const gate=new VerifiedBoardClear();
+    expect(gate.observe(true,count,1000,true)).toBe(false);
+    expect(gate.observe(true,count,1900,true)).toBe(true);
+  }
+});
+it('invalidates short-visit votes on unlock, count change, or remaining darts',()=>{
+  const gate=new VerifiedBoardClear();
+  expect(gate.observe(true,1,1000,true)).toBe(false);
+  expect(gate.observe(true,1,1900,false)).toBe(false);
+  expect(gate.observe(true,1,2800,true)).toBe(false);
+  expect(gate.observe(true,2,3700,true)).toBe(false);
+  expect(gate.observe(false,2,4600,true)).toBe(false);
+  expect(gate.observe(true,2,5500,true)).toBe(false);
+  expect(gate.observe(true,2,6400,true)).toBe(true);
+});
