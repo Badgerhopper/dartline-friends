@@ -20,9 +20,9 @@ import {PhotoTakeoutConfirm} from '../../src/client/lib/photoTakeoutConfirm';
  */
 const point=(x:number,y:number):BoardTip=>({x,y,confidence:0.98});
 
-function game(){
+function game(startScore=701){
   let match:MatchState=makeMatch({
-    settings:{startScore:701,doubleIn:false,doubleOut:false},
+    settings:{startScore,doubleIn:false,doubleOut:false},
   });
   const commits:MatchState[]=[];
   const session=new ScoringSession({
@@ -404,4 +404,33 @@ describe('camera reports -> server tracker -> match -> verified takeout -> next 
       expect(g.state().visits).toHaveLength(1);
     }finally{g.close();}
   });
+});
+
+
+describe('X01 short bust takeout',()=>{
+  for(const count of [1,2]){
+    it('submits a bust on dart '+count+' after removal without padding the visit',()=>{
+      const g=game(count===1?10:30);
+      try{
+        const first=point(500000,780000); // single 20
+        const second=point(500000,735000); // triple 20
+        const m=g.state(),key=[m.id,m.legs.length,m.visits.length,m.currentPlayerIndex].join(':');
+        expect(g.session.addEstimatedTip('phone-1',first,key,0,false)).toBe(true);
+        if(count===2){
+          expect(g.state().currentVisit?.locked).toBe(false);
+          expect(g.session.addEstimatedTip('phone-1',second,key,1,false)).toBe(true);
+        }
+        expect(g.darts()).toBe(count);
+        expect(g.state().currentVisit?.locked).toBe(true);
+        g.session.addTips('phone-1',[]);
+        expect(g.state().visits).toHaveLength(0);
+        vi.advanceTimersByTime(900);
+        g.session.addTips('phone-1',[]);
+        expect(g.state().visits).toHaveLength(1);
+        expect(g.state().visits[0].darts).toHaveLength(count);
+        expect(g.state().currentPlayerIndex).toBe(1);
+        expect(g.darts()).toBe(0);
+      }finally{g.close();}
+    });
+  }
 });

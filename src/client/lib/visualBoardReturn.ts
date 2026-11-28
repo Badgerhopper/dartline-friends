@@ -176,7 +176,7 @@ export class VisualBoardReturn {
    * motion grid. Occupied evidence is retained across arming at dart three.
    * A stationary blind model cannot pass the changed-scene requirement. */
   observeRemovalScan(frame:TemporalFrame|null,kind:'occupied'|'empty'|'unlocated',
-    count:number,now:number):boolean {
+    count:number,now:number,complete=count===3):boolean {
     if(kind==='unlocated'||!frame||frame.width!==256||frame.height!==256||
        frame.data.length!==256*256*4||!Number.isFinite(now)||count<1||count>3){
       this.removalCandidate=null;this.removalCandidateAt=0;this.verifiedReturn=null;this.votedEmpty=null;
@@ -187,7 +187,7 @@ export class VisualBoardReturn {
       this.removalCandidateAt=0;this.verifiedReturn=null;this.votedEmpty=null;
       return false;
     }
-    if(count!==3||!this.occupiedPhoto)return false;
+    if(!complete||!this.occupiedPhoto)return false;
     const changed=difference(this.occupiedPhoto,frame,this.roi,true);
     // A moved/covered camera or an unchanged occupied board is not removal.
     if(changed<BOARD_RETURN_MIN_CHANGED||changed>=0.14){
@@ -225,7 +225,7 @@ export class VisualBoardReturn {
     if(difference(this.emptyScan,frame,this.roi,true)>BOARD_RETURN_MAX_EMPTY_CHANGED)return false;
     this.empty=frame;this.emptyScan=null;this.emptyScanAt=0;return true;
   }
-  observe(frame:TemporalFrame,recordedDarts:number,now:number,requireLocatedReference=false):boolean {
+  observe(frame:TemporalFrame,recordedDarts:number,now:number,requireLocatedReference=false,complete=recordedDarts===3):boolean {
     if(!Number.isFinite(now)||now<=0 ||
        frame.width!==256||frame.height!==256)return false;
     if(recordedDarts===0){
@@ -246,12 +246,12 @@ export class VisualBoardReturn {
     const changed=difference(this.empty,frame,this.roi,requireLocatedReference);
     this.lastComparison=changed;
     if(this.confirmed){
-      if(changed<=BOARD_RETURN_MAX_EMPTY_CHANGED && recordedDarts===3)return false;
+      if(changed<=BOARD_RETURN_MAX_EMPTY_CHANGED && complete)return false;
       // A new obstruction invalidates the hold. The next genuinely clear
       // sequence must settle again instead of reusing an old clear event.
       this.confirmed=false;this.quietSince=0;
     }
-    if(recordedDarts<3){
+    if(!complete){
       if(changed>=BOARD_RETURN_MIN_CHANGED && changed<0.14)
         this.occupied=true;
       return false;
@@ -279,8 +279,8 @@ export class VisualBoardReturn {
   }
   /** Strong proof is tied to THIS photo, not just a prior confirmed event.
    * A moved camera, new dart or hand in the frame cannot reuse old proof. */
-  matchesCurrentEmpty(frame:TemporalFrame,recordedDarts:number):boolean {
-    return recordedDarts===3 && this.confirmed && this.occupied &&
+  matchesCurrentEmpty(frame:TemporalFrame,recordedDarts:number,complete=recordedDarts===3):boolean {
+    return recordedDarts>0 && recordedDarts<=3 && complete && this.confirmed && this.occupied &&
       this.empty!==null && frame.width===256 && frame.height===256 &&
       difference(this.empty,frame,this.roi)<=BOARD_RETURN_MAX_EMPTY_CHANGED;
   }
