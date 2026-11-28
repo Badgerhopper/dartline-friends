@@ -192,3 +192,36 @@ export class IdleTipRecovery {
     return newlyConfirmed ? next.filter(c => c.emitted).map(representative) : [];
   }
 }
+
+
+/** Raw and contrast-enhanced views share the same physical scene, but a
+ * negative in one view must not erase the other view's independent history.
+ * Keep each view's normal confirmation threshold, miss budget, and retry
+ * policy. The caller still applies the common physical-event/count guard. */
+export class IndependentViewTipRecovery {
+  private readonly raw:IdleTipRecovery;
+  private readonly shadow:IdleTipRecovery;
+  constructor(separationMs=250,retryMs=350,minimumConfidence=.30){
+    this.raw=new IdleTipRecovery(separationMs,retryMs,minimumConfidence);
+    this.shadow=new IdleTipRecovery(separationMs,retryMs,minimumConfidence);
+  }
+  reset():void {this.raw.reset();this.shadow.reset();}
+  observe(tips:readonly BoardTip[],now:number,shadow=false):BoardTip[] {
+    return (shadow?this.shadow:this.raw).observe(tips,now);
+  }
+  retryConfirmed(now:number,shadow=false):BoardTip[] {
+    return (shadow?this.shadow:this.raw).retryConfirmed(now);
+  }
+}
+
+/** Contrast rescue must run even when the motion sampler missed the throw.
+ * Prefer raw scans while a new raw tip is being confirmed; otherwise use
+ * one in three idle recovery scans, or one in two when an impact is pending.
+ * No extra simultaneous inference is created. */
+export function shouldProbeContrast(completed:number,pendingImpact:boolean,
+  recentRawCandidate:boolean):boolean {
+  if(!Number.isInteger(completed)||completed<0)return false;
+  if(recentRawCandidate)return false;
+  const cadence=pendingImpact?2:3;
+  return completed%cadence===cadence-1;
+}
