@@ -183,8 +183,14 @@ export class ScoringSceneGate {
       // genuine increased physical count even after a larger pose shift.
       // Never use this escape hatch for same-count jitter or a shaft guess.
       const changed=boardImageChangedFraction(this.accepted,photo,this.region);
+      const local=localColorResidual(this.accepted,photo,this.region);
+      // A third dart overlapping the others can expose fewer than 26
+      // unmatched pixels at radius 3. The tighter check is allowed only
+      // with independently repeated, increased ordinary model cardinality.
+      const tight=local.largest<26 && local.fraction>=0.0015
+        ? localColorResidual(this.accepted,photo,this.region,26,1).largest:0;
       if(tips.length<=count||tips.some(t=>t.estimate)||changed<0.015||
-         localColorResidual(this.accepted,photo,this.region).largest<26){
+         (local.largest<26 && tight<16)){
         this.corroboration=null;return false;
       }
       const prior=this.corroboration;
