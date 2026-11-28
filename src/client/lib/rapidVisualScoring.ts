@@ -403,18 +403,24 @@ export class DartArrivalPermit {
    * physical region must still be present. This opens one slot, not a batch. */
   recoverLocatedArrival(key:string,count:number,now:number,before:TemporalFrame|null,
     photo:TemporalFrame|null,tip:BoardTip,known:readonly {x:number;y:number}[],
-    project:(tip:BoardTip)=>readonly number[]|null):boolean {
+    project:(tip:BoardTip)=>readonly number[]|null,independentlyConfirmed=false):boolean {
     this.acknowledge(key,count);
     if(!key||count>=3||!before||!photo||this.claimed||this.began||
        now<this.blockedUntil||tip.estimate||tip.confidence<.65||
        !localTipArrival(before,photo,[tip],known,project,.65)){
       this.recovery=null;return false;
     }
-    const prior=this.recovery;
-    if(!prior||now-prior.at>2200||Math.hypot(prior.tip.x-tip.x,prior.tip.y-tip.y)>14500){
-      this.recovery={tip,photo,at:now};return false;
+    // The caller already confirmed the same high-confidence model tip on
+    // distinct frames. Do not require a third and fourth model scan when
+    // the physical foreground is independently present and no queued
+    // event could be assigned to a different dart.
+    if(!(independentlyConfirmed && tip.confidence>=.85 && !this.permitAt && !this.queued.length)){
+      const prior=this.recovery;
+      if(!prior||now-prior.at>2200||Math.hypot(prior.tip.x-tip.x,prior.tip.y-tip.y)>14500){
+        this.recovery={tip,photo,at:now};return false;
+      }
+      if(prior.photo===photo||now-prior.at<250)return false;
     }
-    if(prior.photo===photo||now-prior.at<250)return false;
     this.recovery=null;
     // A stable tip near an already recorded point is not an independent
     // event. Close hits still require the actual impact witness.
