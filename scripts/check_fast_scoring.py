@@ -53,7 +53,7 @@ def verify(root: Path) -> None:
         ),
         'Motion-free recovery confirms actual candidate frames': (
             'runtime.inferCandidates()' in scorer
-            and 'idleTipRecovery.current.observe(relaxed.tips,recoveryNow)' in scorer
+            and 'confirmedModel.current.observe(current,now)' in scorer
             and 'movementEpoch.current !== initialEpoch' in scorer
         ),
         'No AI recovery after three registered darts or during retrieval': (
@@ -259,8 +259,8 @@ def verify(root: Path) -> None:
               (root/'src/client/lib/physicalBoardImpact.ts').read_text(encoding='utf-8')
         ),
         'Release marker and visible version match': (
-            marker == 'dartline-v6.4.2-local-color-registration-RC'
-            and 'DARTLINE v6.4.2 RC · NOT RELEASED' in hud
+            marker == 'dartline-v6.4.3-confirmed-model-RC'
+            and 'DARTLINE v6.4.3 RC · NOT RELEASED' in hud
             and '<summary>Camera Diagnostics' in hud
             and 'No scorer trace received' in hud
             and 'Context ' in scorer
@@ -272,7 +272,9 @@ def verify(root: Path) -> None:
             and 'retrievalVisit!==visitContext.current.key' in scorer
             and 'sceneGate.current.allow(' in scorer
             and 'sceneGate.current.acknowledge(' in scorer
-            and 'idleTipRecovery.current.retryConfirmed(' in scorer
+            and 'confirmedModel.current.retryConfirmed(' in scorer
+            and 'frame===confirmedModelFrame.current' in scorer
+            and 'const retrieving=msg.active && msg.dartsRecorded===3 && requestedTakeout.current' in scorer
             and 'fastBoardClear.current.invalidatePhotoClear()' in scorer
             and 'capturedAt<visitBoundaryAt.current' in scorer
             and 'photoCapturedAt' in runtime
