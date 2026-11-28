@@ -259,8 +259,8 @@ def verify(root: Path) -> None:
               (root/'src/client/lib/physicalBoardImpact.ts').read_text(encoding='utf-8')
         ),
         'Release marker and visible version match': (
-            marker == 'dartline-v6.4.5-persistent-physical-recovery-RC'
-            and 'DARTLINE v6.4.5 RC · NOT RELEASED' in hud
+            marker == 'dartline-v6.4.6-one-arrival-one-score-RC'
+            and 'DARTLINE v6.4.6 RC · NOT RELEASED' in hud
             and '<summary>Camera Diagnostics' in hud
             and 'No scorer trace received' in hud
             and 'Context ' in scorer
@@ -279,7 +279,10 @@ def verify(root: Path) -> None:
             and 'persistentArrival.current.observe(ctx.key,ctx.dartsRecorded,' in scorer
             and 'shaftCalibration.current.learn(example.shape,example.tip)' in scorer
             and 'shaftCalibration.current.orient(g)' in scorer
-            and 'local||verifiedEstimate' in scorer
+            and 'arrivalPermit.current.available(ctx.key,ctx.dartsRecorded,when)' in scorer
+            and 'arrivalPermit.current.reserve(ctx.key,ctx.dartsRecorded,when,chosen)' in scorer
+            and 'tips=[chosen]' in scorer
+            and 'singleArrival:true' in scorer
             and 'Math.min(vision.settings.tipThreshold,.30)' in scorer
             and 'frame===confirmedModelFrame.current' in scorer
             and 'const retrieving=msg.active && msg.dartsRecorded===3 && requestedTakeout.current' in scorer
