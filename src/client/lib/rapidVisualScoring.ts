@@ -154,7 +154,9 @@ export class ScoringSceneGate {
   acknowledge(key:string,count:number):TemporalFrame|null {
     if(key!==this.key||count<this.count){this.reset();this.key=key;this.count=count;return null;}
     if(count>this.count){
-      if(this.pending&&this.pending.count===this.count)this.accepted=this.pending.frame;
+      // A manual score or an unmatched acknowledgement cannot give the
+      // physical fallback permission to reuse a pre-score image.
+      this.accepted=this.pending?.count===this.count?this.pending.frame:null;
       const accepted=this.pending?.count===this.count?this.pending.frame:null;
       this.pending=null;this.corroboration=null;this.count=count;return accepted;
     }
@@ -165,6 +167,7 @@ export class ScoringSceneGate {
     if(this.count===0&&!this.pending)this.accepted=frame;
   }
   get acceptedPhoto():TemporalFrame|null{return this.accepted;}
+  hasPendingReport(now:number):boolean{return !!this.pending&&now-this.pending.firstAt<1400;}
   private arrival(before:TemporalFrame,after:TemporalFrame,moreTips:boolean):boolean {
     const changed=boardImageChangedFraction(before,after,this.region);
     // Strong silhouette evidence is independent of tip separation. A
@@ -236,11 +239,11 @@ export class ScoringSceneGate {
  * confirmed model to report it. Never use this for guesses or old tips. */
 export function localTipArrival(before:TemporalFrame|null,after:TemporalFrame|null,
   tips:readonly BoardTip[],known:readonly {x:number;y:number}[],
-  project:(tip:BoardTip)=>readonly number[]|null):boolean {
+  project:(tip:BoardTip)=>readonly number[]|null,minimumConfidence=.55):boolean {
   if(!before||!after||before.width!==after.width||before.height!==after.height||
     before.data.length!==after.data.length)return false;
   const w=after.width,h=after.height;
-  const fresh=tips.filter(t=>!t.estimate&&t.confidence>=.55&&
+  const fresh=tips.filter(t=>!t.estimate&&t.confidence>=minimumConfidence&&
     known.every(k=>Math.hypot(k.x-t.x,k.y-t.y)>30000));
   if(!fresh.length)return false;
   const residual=localColorResidual(before,after,null,24,1);
