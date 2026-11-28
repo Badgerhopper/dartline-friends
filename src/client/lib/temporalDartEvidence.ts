@@ -10,7 +10,7 @@
  * server-side CV, or extra network requests are performed.
  */
 export const TEMPORAL_SIZE=256;
-export const TEMPORAL_POLL_MS=160;
+export const TEMPORAL_POLL_MS=100;
 const MIN_COMPONENT=16;
 const MAX_CHANGE_FRACTION=0.115;
 const MIN_LENGTH=17;
