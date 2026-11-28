@@ -352,15 +352,12 @@ export function readTemporalCamera(
  * Always compare with the last SERVER-ACKNOWLEDGED scene and independently
  * with the empty board. The reference is not consumed by a failed guess.
  */
-export function detectFragmentedArrival(before:TemporalFrame,after:TemporalFrame,
-  empty:TemporalFrame,region:Uint8Array|null,
-  accept?:(x:number,y:number)=>boolean,
-  orient?:(guess:TemporalGuess)=>TemporalGuess):TemporalGuess|null {
+type ForegroundSample={bin:Uint8Array;fraction:number;n:number;at:number};
+function fragmentedMask(before:TemporalFrame,after:TemporalFrame,empty:TemporalFrame,
+  region:Uint8Array|null,now=0):ForegroundSample|null {
   if(before.width!==after.width||before.height!==after.height||
      empty.width!==after.width||empty.height!==after.height||
-     before.data.length!==after.data.length||empty.data.length!==after.data.length)
-    return null;
-  const w=after.width,h=after.height;
+     before.data.length!==after.data.length||empty.data.length!==after.data.length)return null;
   const added=localColorResidual(before,after,region,26,2);
   if(added.fraction>.045||added.fraction<.00015)return null;
   const occupied=before===empty?added:localColorResidual(empty,after,region,26,2);
@@ -368,12 +365,17 @@ export function detectFragmentedArrival(before:TemporalFrame,after:TemporalFrame
   const mask=added.bin;
   let n=0;
   for(let i=0;i<mask.length;i++){if(!occupied.bin[i])mask[i]=0;n+=mask[i];}
-  if(n<32)return null;
+  return n>=12?{bin:mask,fraction:added.fraction,n,at:now}:null;
+}
+function fitFragmentedMask(before:TemporalFrame,empty:TemporalFrame,mask:Uint8Array,
+  fraction:number,accept?:(x:number,y:number)=>boolean,
+  orient?:(guess:TemporalGuess)=>TemporalGuess):TemporalGuess|null {
+  const w=before.width,h=before.height;
   const parts=components(mask,w,h,5).sort((a,b)=>b.length-a.length).slice(0,16);
   const centers=parts.map(p=>p.reduce((c,i)=>[c[0]+i%w/p.length,c[1]+Math.floor(i/w)/p.length],[0,0]));
   let best:TemporalGuess|null=null;
   const consider=(p:number[])=>{
-    const raw=fitShape(p,w,h,added.fraction,true);
+    const raw=fitShape(p,w,h,fraction,true);
     if(!raw||raw.area<32||raw.length<20||raw.confidence<.67||
        !raw.axis||raw.axis.ratio<1.35)return;
     const g=orient?orient(raw):raw;
@@ -390,21 +392,60 @@ export function detectFragmentedArrival(before:TemporalFrame,after:TemporalFrame
   }
   return best?extrapolateOccludedTip(best,before,empty):null;
 }
-
+export function detectFragmentedArrival(before:TemporalFrame,after:TemporalFrame,
+  empty:TemporalFrame,region:Uint8Array|null,
+  accept?:(x:number,y:number)=>boolean,
+  orient?:(guess:TemporalGuess)=>TemporalGuess):TemporalGuess|null {
+  const m=fragmentedMask(before,after,empty,region);
+  return m?fitFragmentedMask(before,empty,m.bin,m.fraction,accept,orient):null;
+}
+/** Recover a persistent silhouette even when compression makes alternate
+ * parts of a shaft disappear from individual images. Three of four
+ * independently sampled masks must support the same foreground pixels.
+ * The newest mask must also support them; a removed dart cannot survive
+ * as a historical vote. A one-pixel neighborhood tolerates subpixel motion. */
+function consensusMask(samples:ForegroundSample[],w:number,h:number):Uint8Array {
+  const n=w*h,votes=new Uint8Array(n),original=new Uint8Array(n),mask=new Uint8Array(n);
+  let newest=new Uint8Array(n);
+  for(const sample of samples){
+    const supported=new Uint8Array(n);
+    for(let i=0;i<n;i++){
+      if(!sample.bin[i])continue;
+      original[i]=1;
+      const x=i%w,y=Math.floor(i/w);
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+        const xx=x+dx,yy=y+dy;
+        if(xx>=0&&xx<w&&yy>=0&&yy<h)supported[yy*w+xx]=1;
+      }
+    }
+    for(let i=0;i<n;i++)votes[i]+=supported[i];
+    newest=supported;
+  }
+  for(let i=0;i<n;i++)if(original[i]&&newest[i]&&votes[i]>=3)mask[i]=1;
+  return mask;
+}
+type PhysicalWitness={guess:TemporalGuess;firstAt:number;sightings:number;label:string};
+function agrees(p:PhysicalWitness|null,g:TemporalGuess,label:string,now:number,frame:TemporalFrame):boolean {
+  return !!p?.guess.axis&&!!g.axis&&p.label===label&&now-p.firstAt<=2200&&
+    Math.hypot((g.x-p.guess.x)*frame.width,(g.y-p.guess.y)*frame.height)<=6&&
+    g.axis.x*p.guess.axis.x+g.axis.y*p.guess.axis.y>=.75;
+}
 /** A genuinely new, persistent shaft may back up the model. Require three
- * different decoded frames, matching endpoint AND direction, across at
- * least 480 ms. No frame, failed projection, changed visit, or new accepted
- * photo may inherit old evidence. */
+ * different decoded frames over at least 800 ms, or two matching four-frame
+ * consensus windows when an obscured shaft flickers. Neither path can
+ * inherit evidence across a changed visit or acknowledged scene. */
 export class PersistentDartEvidence {
   private key='';
   private baseline:TemporalFrame|null=null;
   private count=-1;
   private lastId=-1;
   private lastAt=0;
-  private prior:{guess:TemporalGuess;firstAt:number;sightings:number;label:string}|null=null;
+  private prior:PhysicalWitness|null=null;
+  private consensus:PhysicalWitness|null=null;
+  private masks:ForegroundSample[]=[];
   reset():void {
     this.key='';this.baseline=null;this.count=-1;this.lastId=-1;
-    this.lastAt=0;this.prior=null;
+    this.lastAt=0;this.prior=null;this.consensus=null;this.masks=[];
   }
   observe(key:string,count:number,before:TemporalFrame|null,after:TemporalFrame,
     empty:TemporalFrame|null,region:Uint8Array|null,frameId:number,now:number,
@@ -417,18 +458,29 @@ export class PersistentDartEvidence {
     if(!key||count<0||count>=3||!before||!empty||!Number.isFinite(frameId)||
        frameId===this.lastId||now-this.lastAt<240)return null;
     this.lastId=frameId;this.lastAt=now;
-    const g=detectFragmentedArrival(before,after,empty,region,accept,orient);
+    const m=fragmentedMask(before,after,empty,region,now);
+    if(!m){this.prior=null;this.consensus=null;this.masks=[];return null;}
+    this.masks=[...this.masks.filter(p=>now-p.at<=1800).slice(-3),m];
+    const g=fitFragmentedMask(before,empty,m.bin,m.fraction,accept,orient);
     const label=g?(classify?classify(g):'arrival'):null;
-    if(!g||!g.axis||label===null){this.prior=null;return null;}
-    const p=this.prior;
-    if(!p||!p.guess.axis||p.label!==label||now-p.firstAt>2200||
-       Math.hypot((g.x-p.guess.x)*after.width,(g.y-p.guess.y)*after.height)>6||
-       g.axis.x*p.guess.axis.x+g.axis.y*p.guess.axis.y<.75){
-      this.prior={guess:g,firstAt:now,sightings:1,label};return null;
+    if(!g||!g.axis||label===null)this.prior=null;
+    else if(!agrees(this.prior,g,label,now,after)){
+      this.prior={guess:g,firstAt:now,sightings:1,label};
+    }else if(this.prior){
+      this.prior.sightings++;
+      this.prior.guess=g;
+      if(this.prior.sightings>=3&&now-this.prior.firstAt>=800)return g;
     }
-    p.sightings++;
-    p.guess=g;
-    return p.sightings>=3&&now-p.firstAt>=800?g:null;
+    if(this.masks.length!==4||now-this.masks[0].at<720)return null;
+    const stable=fitFragmentedMask(before,empty,consensusMask(this.masks,after.width,after.height),
+      m.fraction,accept,orient);
+    const bed=stable?(classify?classify(stable):'arrival'):null;
+    if(!stable||!stable.axis||bed===null){this.consensus=null;return null;}
+    if(!agrees(this.consensus,stable,bed,now,after)){
+      this.consensus={guess:stable,firstAt:now,sightings:1,label:bed};
+      return null;
+    }
+    return stable;
   }
 }
 
