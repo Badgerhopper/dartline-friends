@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {boardImageChangedFraction,sameTipSet,VisualScoringDeduper,
-  RapidVisualRecovery,ScoringSceneGate,DartArrivalPermit,arrivalTipSupport,localTipArrival,VISUAL_DUPLICATE_RETRY_MS} from '../../src/client/lib/rapidVisualScoring';
+  RapidVisualRecovery,ScoringSceneGate,DartArrivalPermit,arrivalTipSupport,localTipArrival,confirmsClusteredNewTip,VISUAL_DUPLICATE_RETRY_MS} from '../../src/client/lib/rapidVisualScoring';
 import {IdleTipRecovery, IDLE_RECOVERY_MIN_SEPARATION_MS} from '../../src/client/lib/idleTipRecovery';
 import type {TemporalFrame} from '../../src/client/lib/temporalDartEvidence';
 import type {BoardTip} from '../../src/shared/vision/types';
@@ -452,4 +452,44 @@ describe('real-device missed third dart with no sampled impact',()=>{
     expect(gate.choose([old,phantom,real],[old],undefined,t=>t===real)).toEqual(real);
     expect(gate.choose([old,phantom],[old],undefined,()=>false)).toBeNull();
   });
+});
+
+describe('tightly grouped and obscured arrivals',()=>{
+ it('only relaxes the local separation guard for a separately resolved extra tip',()=>{
+   const old=tip(500000),near=tip(522000),oldSeen=tip(501000);
+   expect(confirmsClusteredNewTip(near,[oldSeen,near],[old])).toBe(true);
+   expect(confirmsClusteredNewTip(near,[near],[old])).toBe(false);
+   expect(confirmsClusteredNewTip(near,[tip(700000),near],[old])).toBe(false);
+   const tooClose=tip(510000);
+   expect(confirmsClusteredNewTip(tooClose,[oldSeen,tooClose],[old])).toBe(false);
+   const a=board(),b=board();shaft(b,80,100);
+   expect(localTipArrival(a,b,[near],[old],()=>[.35,.39],.55)).toBe(false);
+   expect(localTipArrival(a,b,[near],[old],()=>[.35,.39],.55,14500)).toBe(true);
+   const gate=new DartArrivalPermit();
+   expect(gate.recoverLocatedArrival('v',1,1800,a,b,near,[old],()=>[.35,.39],true,true)).toBe(true);
+   expect(gate.reserve('v',1,1800,near)).toBe(true);
+   gate.acknowledge('v',2);
+   expect(gate.recoverLocatedArrival('v',2,2400,b,b,tip(545000),[old,near],()=>[.35,.39],true,true)).toBe(false);
+ });
+ it('recovers a new exposed shaft with a bounded hidden endpoint even when impact was not sampled',()=>{
+   const gate=new DartArrivalPermit(),a=board(),b=board();
+   shaft(a,15,100);shaft(b,15,100);shaft(b,90,100);
+   const g={x:88/W,y:100/W,confidence:.85,length:40,area:100,changeFraction:.003,
+     obscured:true,axis:{x:-1,y:0,ratio:2},
+     hiddenRange:{startX:90/W,startY:100/W,endX:86/W,endY:100/W}};
+   expect(gate.recoverOccludedArrival('v',1,1800,a,b,g)).toBe(true);
+   const estimated={...tip(500000),estimate:{visitKey:'v',expectedCount:1}};
+   expect(gate.reserve('v',1,1800,estimated)).toBe(true);
+   gate.acknowledge('v',2);
+   expect(gate.recoverOccludedArrival('v',2,2400,b,b,g)).toBe(false);
+ });
+ it('rejects unsupported, unbounded, or weak hidden guesses',()=>{
+   const gate=new DartArrivalPermit(),a=board(),b=board();shaft(b,80,160);
+   const g={x:88/W,y:100/W,confidence:.85,length:40,area:100,changeFraction:.003,
+     obscured:true,axis:{x:-1,y:0,ratio:2},
+     hiddenRange:{startX:90/W,startY:100/W,endX:86/W,endY:100/W}};
+   expect(gate.recoverOccludedArrival('v',1,1800,a,b,g)).toBe(false);
+   expect(gate.recoverOccludedArrival('v',1,2000,a,b,{...g,hiddenRange:undefined})).toBe(false);
+   expect(gate.recoverOccludedArrival('v',1,2200,a,b,{...g,confidence:.60})).toBe(false);
+ });
 });
