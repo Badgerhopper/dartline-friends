@@ -258,3 +258,18 @@ describe('physical empty-board return evidence does not depend on AI or hand mot
    expect(gate.observe(lit,3,2000)).toBe(false);
  });
 });
+
+it('recognizes removal after a locked short visit, not an ordinary partial turn',()=>{
+  for(const count of [1,2]){
+    const gate=new VisualBoardReturn(),empty=frame(),full=addDart(empty);
+    gate.observe(empty,0,1000);gate.observe(empty,0,1300);
+    gate.observe(full,count,1600,true,true);
+    expect(gate.observe(empty,count,2000,true,false)).toBe(false);
+    expect(gate.observe(empty,count,3000,true,false)).toBe(false);
+    expect(gate.matchesCurrentEmpty(empty,count,false)).toBe(false);
+    expect(gate.observe(empty,count,3300,true,true)).toBe(false);
+    expect(gate.observe(empty,count,4100,true,true)).toBe(true);
+    expect(gate.matchesCurrentEmpty(empty,count,true)).toBe(true);
+    expect(gate.matchesCurrentEmpty(full,count,true)).toBe(false);
+  }
+});
