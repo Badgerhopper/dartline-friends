@@ -299,6 +299,10 @@ export class DartArrivalPermit {
   private blockedUntil=0;
   private permitAt=0;
   private before:TemporalFrame|null=null;
+  private eventPhoto:TemporalFrame|null=null;
+  private burstBefore:TemporalFrame|null=null;
+  private queued:{at:number;before:TemporalFrame;after:TemporalFrame;persistent:boolean}[]=[];
+  private queuedHead=false;
   private claimed:BoardTip|null=null;
   private persistent=false;
   private recovery:{tip:BoardTip;photo:TemporalFrame;at:number}|null=null;
@@ -306,12 +310,22 @@ export class DartArrivalPermit {
     this.key='';this.count=0;this.previous=null;this.earlier=null;
     this.frameId=-1;this.sampleAt=0;this.lastChange=0;this.began=0;
     this.peak=0;this.blockedUntil=0;this.permitAt=0;this.before=null;this.claimed=null;this.persistent=false;this.recovery=null;
+    this.eventPhoto=null;this.burstBefore=null;this.queued=[];this.queuedHead=false;
   }
   acknowledge(key:string,count:number):void {
     if(key!==this.key||count<this.count){this.reset();this.key=key;this.count=count;return;}
     if(count>this.count){
-      this.permitAt=0;this.claimed=null;this.began=0;this.peak=0;this.before=null;this.persistent=false;this.recovery=null;
-      this.count=count;this.earlier=this.previous;
+      // Only an acknowledged report consumes the head. A manual edit or
+      // unmatched count change cannot authorize any buffered prediction.
+      const own=!!this.claimed&&count===this.count+1;
+      const later=own?this.queued.shift():undefined;
+      if(!own)this.queued=[];
+      this.permitAt=later?.at??0;this.before=later?.before??null;
+      this.eventPhoto=later?.after??null;this.persistent=later?.persistent??false;
+      this.queuedHead=!!later;this.claimed=null;this.recovery=null;
+      if(!own||!this.began){this.began=0;this.peak=0;this.burstBefore=null;this.earlier=this.previous;}
+      this.count=count;
+      if(count>=3){this.queued=[];this.permitAt=0;this.began=0;this.burstBefore=null;}
       this.blockedUntil=Math.max(this.blockedUntil,this.sampleAt+300);
     }
   }
@@ -323,8 +337,9 @@ export class DartArrivalPermit {
     const before=this.earlier??this.previous;
     this.earlier=this.previous;this.previous=frame;
     if(!before)return;
-    if(this.permitAt&&now-this.permitAt>4500){
+    if(this.permitAt&&now-this.permitAt>20000){
       this.permitAt=0;this.claimed=null;this.before=null;this.persistent=false;
+      this.eventPhoto=null;this.queued=[];this.queuedHead=false;
     }
     const strict=localColorResidual(before,frame,region,26,2);
     // The original broad-motion veto still applies. Only recover a
@@ -333,29 +348,38 @@ export class DartArrivalPermit {
       ?localColorResidual(before,frame,region,26,2,true):strict;
     const change=faint.fraction<=.022&&faint.largest<=280?faint:strict;
     if(strict.fraction>.022||strict.largest>280){
-      this.began=0;this.peak=0;this.blockedUntil=now+700;
-      if(!this.claimed){this.permitAt=0;this.before=null;this.persistent=false;}
+      this.began=0;this.peak=0;this.burstBefore=null;this.blockedUntil=now+700;
+      this.queued=[];this.recovery=null;
+      if(!this.claimed){this.permitAt=0;this.before=null;this.persistent=false;this.eventPhoto=null;this.queuedHead=false;}
       return;
     }
     if(now<this.blockedUntil)return;
     if(change.largest>=26){
-      if(!this.began){this.began=now;if(!this.permitAt)this.before=before;}
+      if(!this.began){this.began=now;this.burstBefore=before;}
       this.lastChange=now;this.peak=Math.max(this.peak,change.largest);
       if(now-this.began>750){
         this.began=0;this.peak=0;this.blockedUntil=now+700;
-        if(!this.permitAt)this.before=null;
+        this.burstBefore=null;
       }
       return;
     }
     if(this.began&&now-this.lastChange>=280){
-      if(!this.permitAt&&!this.claimed&&this.peak>=26&&this.before){
-        const lasting=localColorResidual(this.before,frame,region,26,2,true);
+      if(this.peak>=26&&this.burstBefore){
+        const lasting=localColorResidual(this.burstBefore,frame,region,26,2,true);
         if(lasting.fraction<.06){
-          this.permitAt=now;
-          this.persistent=lasting.largest>=24;
+          const event={at:now,before:this.burstBefore,after:frame,persistent:lasting.largest>=24};
+          if(!this.permitAt&&!this.claimed){
+            this.permitAt=event.at;this.before=event.before;this.eventPhoto=event.after;
+            this.persistent=event.persistent;this.queuedHead=false;
+          }else if(event.persistent && this.queued.length<2 && count+1+this.queued.length<3){
+            // Separate motion bursts may finish before the AI confirms the
+            // first one. Preserve their own before/after images, not just
+            // the last score's full-board checkpoint.
+            this.queued.push(event);
+          }
         }
       }
-      this.began=0;this.peak=0;
+      this.began=0;this.peak=0;this.burstBefore=null;
     }
   }
   /** A thin or obscured arrival can escape the brief motion sampler.
@@ -379,15 +403,18 @@ export class DartArrivalPermit {
     this.recovery=null;
     // A stable tip near an already recorded point is not an independent
     // event. Close hits still require the actual impact witness.
-    this.before=before;this.permitAt=now;this.persistent=true;
+    this.before=before;this.eventPhoto=photo;this.permitAt=now;this.persistent=true;this.queuedHead=false;
     return true;
   }
   available(key:string,count:number,now:number):boolean {
     return key===this.key&&count===this.count&&this.permitAt>0&&
-      now-this.permitAt<=4500&&now>=this.blockedUntil&&!this.began;
+      now-this.permitAt<=20000&&now>=this.blockedUntil&&!this.began;
   }
   age(now:number):number {return this.permitAt?now-this.permitAt:0;}
   get beforePhoto():TemporalFrame|null{return this.before;}
+  get impactPhoto():TemporalFrame|null{return this.eventPhoto;}
+  get bufferedCount():number{return this.queued.length+(this.permitAt?1:0);}
+  get needsEventSupport():boolean{return this.queuedHead||this.queued.length>0;}
   get pending():boolean{return this.claimed!==null;}
   get hasPersistentForeground():boolean{return this.persistent;}
   /** Match existing tips one-to-one before selecting a single new score.
@@ -419,7 +446,8 @@ export class DartArrivalPermit {
       match(i+1,count,cost);
     };
     match(0,0,0);
-    const unmatched=points.filter((_,j)=>!best.has(j));
+    const unmatched=points.filter((t,j)=>!best.has(j)&&
+      (!this.needsEventSupport || (!t.estimate && !!support && support(t)>=.20)));
     return unmatched.sort((a,b)=>{
       const score=(t:BoardTip)=>t.confidence+(support?Math.min(.35,support(t)*.35):0);
       return score(b)-score(a);
