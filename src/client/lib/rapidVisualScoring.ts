@@ -405,16 +405,23 @@ export class DartArrivalPermit {
     photo:TemporalFrame|null,tip:BoardTip,known:readonly {x:number;y:number}[],
     project:(tip:BoardTip)=>readonly number[]|null,independentlyConfirmed=false):boolean {
     this.acknowledge(key,count);
+    // Independently confirmed weak tips have already passed the three-frame
+    // neural test. Permit recovery from a genuinely new local patch without
+    // demanding a motion burst that the camera may never have sampled.
+    // Unconfirmed callers keep the original stricter threshold.
+    const minimum=independentlyConfirmed?.30:.65;
     if(!key||count>=3||!before||!photo||this.claimed||this.began||
-       now<this.blockedUntil||tip.estimate||tip.confidence<.65||
-       !localTipArrival(before,photo,[tip],known,project,.65)){
+       now<this.blockedUntil||tip.estimate||tip.confidence<minimum||
+       !localTipArrival(before,photo,[tip],known,project,minimum)||
+       (independentlyConfirmed && tip.confidence<.65 &&
+        arrivalTipSupport(before,photo,project)(tip)<.50)){
       this.recovery=null;return false;
     }
     // The caller already confirmed the same high-confidence model tip on
     // distinct frames. Do not require a third and fourth model scan when
     // the physical foreground is independently present and no queued
     // event could be assigned to a different dart.
-    if(!(independentlyConfirmed && tip.confidence>=.85 && !this.permitAt && !this.queued.length)){
+    if(!(independentlyConfirmed && !this.permitAt && !this.queued.length)){
       const prior=this.recovery;
       if(!prior||now-prior.at>2200||Math.hypot(prior.tip.x-tip.x,prior.tip.y-tip.y)>14500){
         this.recovery={tip,photo,at:now};return false;
@@ -451,7 +458,7 @@ export class DartArrivalPermit {
   /** Match existing tips one-to-one before selecting a single new score.
    * Never promote the remaining candidates from this event on a later scan. */
   choose(tips:readonly BoardTip[],known:readonly {x:number;y:number}[],
-    support?:(tip:BoardTip)=>number):BoardTip|null {
+    support?:(tip:BoardTip)=>number,eligible?:(tip:BoardTip)=>boolean):BoardTip|null {
     if(this.claimed){
       return tips.find(t=>Boolean(t.estimate)===Boolean(this.claimed!.estimate)&&
         Math.hypot(t.x-this.claimed!.x,t.y-this.claimed!.y)<14500)??null;
@@ -478,6 +485,7 @@ export class DartArrivalPermit {
     };
     match(0,0,0);
     const unmatched=points.filter((t,j)=>!best.has(j)&&
+      (!eligible||eligible(t)) &&
       (!this.needsEventSupport || (!t.estimate && !!support && support(t)>=.20)));
     return unmatched.sort((a,b)=>{
       const score=(t:BoardTip)=>t.confidence+(support?Math.min(.35,support(t)*.35):0);

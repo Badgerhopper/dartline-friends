@@ -412,3 +412,44 @@ it('retires an unresolved impact after 2.4 seconds without dropping the independ
  gate.acknowledge('v',1);
  expect(gate.bufferedCount).toBe(0);
 });
+
+
+describe('real-device missed third dart with no sampled impact',()=>{
+  it('allows an independently confirmed weak third dart only with substantial local foreground',()=>{
+    const gate=new DartArrivalPermit(),before=board(),after=board();
+    shaft(before,30,45);shaft(before,50,60);
+    shaft(after,30,45);shaft(after,50,60);shaft(after,140,160);
+    const old=[tip(410000,410000),tip(460000,450000)];
+    const third={...tip(720000,650000),confidence:.38};
+    const project=()=>[.57,.625];
+    const model=new IdleTipRecovery(250,350,.30);
+    expect(model.observe([third],1000)).toEqual([]);
+    expect(model.observe([third],1400)).toEqual([]);
+    const stable=model.observe([third],1800);
+    expect(stable).toHaveLength(1);
+    gate.acknowledge('v',2);
+    expect(gate.bufferedCount).toBe(0);
+    expect(gate.recoverLocatedArrival('v',2,1800,before,after,third,old,project,true)).toBe(true);
+    expect(gate.reserve('v',2,1800,third)).toBe(true);
+    gate.acknowledge('v',3);
+    expect(gate.available('v',3,2100)).toBe(false);
+  });
+  it('rejects an independently confirmed weak hallucination on an unchanged board',()=>{
+    const gate=new DartArrivalPermit(),a=board();
+    shaft(a,140,160);
+    const t={...tip(720000,650000),confidence:.38};
+    expect(gate.recoverLocatedArrival('v',2,1800,a,a,t,[],()=>[.57,.625],true)).toBe(false);
+  });
+  it('rejects weak old tip jitter and foreground at another point',()=>{
+    const gate=new DartArrivalPermit(),a=board(),b=board();shaft(b,140,160);
+    const t={...tip(720000,650000),confidence:.38};
+    expect(gate.recoverLocatedArrival('v',2,1800,a,b,t,[tip(721000,650000)],()=>[.57,.625],true)).toBe(false);
+    expect(gate.recoverLocatedArrival('v',2,1800,a,b,t,[],()=>[.15,.15],true)).toBe(false);
+  });
+  it('keeps old tips available for identity matching, but filters unsupported newcomers',()=>{
+    const gate=new DartArrivalPermit(),old=tip(500000);
+    const real={...tip(650000),confidence:.38},phantom=tip(750000);
+    expect(gate.choose([old,phantom,real],[old],undefined,t=>t===real)).toEqual(real);
+    expect(gate.choose([old,phantom],[old],undefined,()=>false)).toBeNull();
+  });
+});
