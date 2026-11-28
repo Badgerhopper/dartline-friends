@@ -79,9 +79,10 @@ for(const mode of ['normal','dark','rapid'] as const){
        }}));
      },{x,y,slot});
      const panel=hud.locator('.dartline-hud-temporal-guess');
-     await emit(500000,220000,0);
-     await expect(panel.getByRole('button',{name:'S20',exact:true})).toBeVisible();
+     // Board coordinates are y-up, so 780000 is toward the 20 bed.
      await emit(500000,780000,0);
+     await expect(panel.getByRole('button',{name:'S20',exact:true})).toBeVisible();
+     await emit(500000,220000,0);
      await expect(panel.getByRole('button',{name:'S20',exact:true})).toBeVisible();
      await expect(panel.getByRole('button',{name:'S3',exact:true})).toBeVisible();
      await emit(500000,500000,1);
