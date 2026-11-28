@@ -44,7 +44,7 @@ function median(values:number[]):number {
  * Output is directional: pixels in AFTER absent in BEFORE.
  */
 export function localColorResidual(before:TemporalFrame,after:TemporalFrame,
-  roi:Uint8Array|null=null,threshold=26,radius=3):{bin:Uint8Array;fraction:number;largest:number} {
+  roi:Uint8Array|null=null,threshold=26,radius=3,shadowAware=false):{bin:Uint8Array;fraction:number;largest:number} {
   const w=before.width,h=before.height,n=w*h,a=before.data,b=after.data;
   const bin=new Uint8Array(n);
   if(w!==after.width||h!==after.height||a.length!==n*4||b.length!==n*4)
@@ -56,17 +56,44 @@ export function localColorResidual(before:TemporalFrame,after:TemporalFrame,
   const ro=median(rs),go=median(gs),bo=median(bs);
   if(Math.max(Math.abs(ro),Math.abs(go),Math.abs(bo))>45)
     return {bin:bin.fill(1),fraction:1,largest:n};
+  // Estimate sensor/compression noise from the same dark pixels, rather
+  // than applying a global threshold measured mostly on the cream beds.
+  const darkNoise:number[]=[];
+  if(shadowAware)for(let i=0;i<n;i+=17){
+    if(roi&&!roi[i])continue;
+    const k=i*4;
+    if(Math.max(a[k],a[k+1],a[k+2])>85)continue;
+    darkNoise.push(Math.max(Math.abs(b[k]-a[k]-ro),Math.abs(b[k+1]-a[k+1]-go),Math.abs(b[k+2]-a[k+2]-bo)));
+  }
+  const darkFloor=Math.max(10,median(darkNoise)*3+5);
   let changed=0,total=0;
   for(let i=0;i<n;i++){
     if(roi&&!roi[i])continue;total++;
     const k=i*4,r=b[k]-ro,g=b[k+1]-go,bl=b[k+2]-bo;
-    if(Math.max(Math.abs(r-a[k]),Math.abs(g-a[k+1]),Math.abs(bl-a[k+2]))<=threshold)continue;
+    const dark=shadowAware && Math.max(a[k],a[k+1],a[k+2],r,g,bl)<=95;
+    const limit=dark?Math.min(threshold,Math.max(darkFloor,threshold*.43)):threshold;
+    const magnitude=Math.max(Math.abs(r-a[k]),Math.abs(g-a[k+1]),Math.abs(bl-a[k+2]));
+    if(magnitude<=limit)continue;
     const x=i%w,y=Math.floor(i/w);
+    // A faint dark change must also introduce a local edge. A uniform
+    // exposure drift or broad shadow is not a new shaft. Preserve the
+    // normal high-contrast path exactly, including on cream sectors.
+    if(dark&&magnitude<=threshold){
+      let edge=0;
+      for(const d of [-2,2,-2*w,2*w]){
+        const j=i+d;if(j<0||j>=n||Math.abs(j%w-x)>2)continue;
+        const q=j*4;
+        edge=Math.max(edge,Math.abs((b[k]-b[q])-(a[k]-a[q])),
+          Math.abs((b[k+1]-b[q+1])-(a[k+1]-a[q+1])),
+          Math.abs((b[k+2]-b[q+2])-(a[k+2]-a[q+2])));
+      }
+      if(edge<limit)continue;
+    }
     let found=false;
     for(let yy=Math.max(0,y-radius);yy<=Math.min(h-1,y+radius)&&!found;yy++)
       for(let xx=Math.max(0,x-radius);xx<=Math.min(w-1,x+radius);xx++){
         const j=(yy*w+xx)*4;
-        if(Math.max(Math.abs(r-a[j]),Math.abs(g-a[j+1]),Math.abs(bl-a[j+2]))<=threshold){
+        if(Math.max(Math.abs(r-a[j]),Math.abs(g-a[j+1]),Math.abs(bl-a[j+2]))<=limit){
           found=true;break;
         }
       }
@@ -358,9 +385,9 @@ function fragmentedMask(before:TemporalFrame,after:TemporalFrame,empty:TemporalF
   if(before.width!==after.width||before.height!==after.height||
      empty.width!==after.width||empty.height!==after.height||
      before.data.length!==after.data.length||empty.data.length!==after.data.length)return null;
-  const added=localColorResidual(before,after,region,26,2);
+  const added=localColorResidual(before,after,region,26,2,true);
   if(added.fraction>.045||added.fraction<.00015)return null;
-  const occupied=before===empty?added:localColorResidual(empty,after,region,26,2);
+  const occupied=before===empty?added:localColorResidual(empty,after,region,26,2,true);
   if(occupied.fraction>.085)return null;
   const mask=added.bin;
   let n=0;
@@ -521,5 +548,29 @@ export class ShaftDirectionCalibration {
     if(endX<=0||endX>=1||endY<=0||endY>=1)return g;
     return {...g,x:endX,y:endY,axis:{x:-g.axis.x,y:-g.axis.y,ratio:g.axis.ratio},
       hiddenRange:undefined,obscured:true};
+  }
+}
+
+/** Shadow detail rescue, for a secondary model pass only. Raise contrast
+ * below the midtones without saturating cream beds or changing geometry.
+ * Keep chroma by adding the same luminance offset to all channels.
+ * The original camera photo is never modified or used as removal proof
+ * after enhancement. */
+export function enhanceDarkDartPixels(data:Uint8ClampedArray,width:number,height:number):void {
+  if(data.length!==width*height*4)return;
+  const n=width*height,light=new Uint8Array(n);
+  for(let i=0;i<n;i++){
+    const k=i*4;light[i]=Math.round(.299*data[k]+.587*data[k+1]+.114*data[k+2]);
+  }
+  for(let i=0;i<n;i++){
+    const l=light[i];if(l>=110||l<4)continue;
+    const x=i%width,y=Math.floor(i/width);
+    const local=(light[y*width+Math.max(0,x-1)]+light[y*width+Math.min(width-1,x+1)]+
+      light[Math.max(0,y-1)*width+x]+light[Math.min(height-1,y+1)*width+x])/4;
+    // Smooth bounded shadow expansion; unsharp mask limited to 9 levels.
+    const lift=.55*l*(1-l/110);
+    const edge=Math.max(-9,Math.min(9,(l-local)*.55))*(1-l/110);
+    const offset=Math.round(lift+edge),k=i*4;
+    data[k]+=offset;data[k+1]+=offset;data[k+2]+=offset;
   }
 }
