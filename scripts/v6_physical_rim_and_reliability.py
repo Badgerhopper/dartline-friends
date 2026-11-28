@@ -1077,15 +1077,21 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
         deferredEstimate.current.count===ctx.dartsRecorded &&
         tips.length===1 && tips[0]===deferredEstimate.current.tip;
       const when=Date.now();
-      if(!arrivalPermit.current.available(ctx.key,ctx.dartsRecorded,when)){
-        trace('Score suppressed: no new physical impact');return;
-      }
       // Keep the strongest genuinely new confirmed model point, never
       // publish a batch of possible interpretations of a single impact.
       const chosen=arrivalPermit.current.choose(tips,acknowledgedTips.current);
       if(!chosen || (estimated && !verifiedEstimate) ||
          (!estimated && chosen.confidence<.50 && !local) ||
          (!estimated && boardImpactRegion(chosen.x,chosen.y)==='miss' && chosen.confidence<.80 && !local))return;
+      if(!arrivalPermit.current.available(ctx.key,ctx.dartsRecorded,when)){
+        const recovered=Boolean(!estimated && inverse && runtime &&
+          acknowledgedTips.current.length===ctx.dartsRecorded &&
+          arrivalPermit.current.recoverLocatedArrival(ctx.key,ctx.dartsRecorded,when,
+            sceneGate.current.acceptedPhoto,photo,chosen,acknowledgedTips.current,
+            t=>boardToNormalized([t.x,t.y],inverse,sliderValueToLensK1(runtime.lensCalibration))));
+        if(!recovered){trace('Score suppressed: no new physical impact');return;}
+        trace('Confirmed visible arrival: local foreground recovery');
+      }
       tips=[chosen];
       if(!photo || !sceneGate.current.allow(ctx.key,ctx.dartsRecorded,tips,photo,when,true) ||
          !arrivalPermit.current.reserve(ctx.key,ctx.dartsRecorded,when,chosen)){""")
