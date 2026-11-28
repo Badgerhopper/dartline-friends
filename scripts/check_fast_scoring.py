@@ -58,7 +58,7 @@ def verify(root: Path) -> None:
         ),
         'No AI recovery after three registered darts or during retrieval': (
             'shouldRecoverSilentHits({' in scorer
-            and 'takeoutMonitorArmed, hint:ctx' in scorer
+            and 'takeoutMonitorArmed:takeoutExclusive.current, hint:ctx' in scorer
             and 'hint.active && hint.dartsRecorded < 3' in
             (root/'src/client/lib/recoveryEligibility.ts').read_text(encoding='utf-8')
         ),
@@ -73,7 +73,7 @@ def verify(root: Path) -> None:
         ),
         'Retrieval still takes precedence, no phantom auto-submit': (
             '!takeoutMonitorArmed' in scorer
-            and 'takeoutMonitorArmed, hint:ctx' in scorer
+            and 'takeoutMonitorArmed:takeoutExclusive.current, hint:ctx' in scorer
         ),
         'Full-speed scanner preserves two or three independent confirmations': (
             'RAPID_RECOVERY_NORMAL_GAP_MS=950' in
