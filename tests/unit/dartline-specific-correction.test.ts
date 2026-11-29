@@ -1,6 +1,9 @@
 import { describe, expect, it, afterEach } from 'vitest';
 import type { WebSocket } from 'ws';
-import { makeDart, makeMatch } from '../helpers';
+import { makeDart, makeMatch, undoDart } from '../helpers';
+import { ScoringSession } from '../../src/server/scoring/session';
+import '../../src/server/modes/cricket';
+import '../../src/server/modes/around-the-clock';
 import { addDartToMatch, correctDartInMatch, viewOf } from '../../src/server/match';
 import { correctedDart } from '../../src/client/lib/manualCorrection';
 import { handleMessage, handleClientLeave, registerClient, removeClient } from '../../src/server/wsHandler';
@@ -131,4 +134,29 @@ describe('DartLine live socket missing-throw insertion',()=>{
     p.send({type:'set_verified_takeout',enabled:'maybe'});
     expect(p.error()?.message).toBe('Invalid takeout setting');
   });
+});
+
+describe('shared guarded camera scoring after undo or manual score changes',()=>{
+  for(const mode of ['x01','cricket','around-the-clock']){
+    it(mode+': resumes camera scoring after undoing a duplicate miss',()=>{
+      let match=makeMatch({settings:{mode}});
+      const session=new ScoringSession({
+        getMatch:()=>match,ownerPlayerIds:['p1','p2'],commit:next=>{match=next;},
+        scorerLabel:id=>id,scorerId:id=>id,
+      });
+      session.setCameras(['phone']);
+      const key=()=>[match.id,match.legs.length,match.visits.length,match.currentPlayerIndex].join(':');
+      const miss={x:500000,y:930000,confidence:.96};
+      const hit={x:500000,y:780000,confidence:.96};
+      expect(session.addEstimatedTip('phone',miss,key(),0,false)).toBe(true);
+      expect(session.addEstimatedTip('phone',miss,key(),1,false)).toBe(true);
+      match=undoDart(match);
+      expect(match.currentVisit?.darts.map(d=>d.score.label)).toEqual(['miss']);
+      expect(session.addEstimatedTip('phone',hit,key(),2,false)).toBe(false);
+      expect(session.addEstimatedTip('phone',hit,key(),1,false)).toBe(true);
+      expect(match.currentVisit?.darts.map(d=>d.score.label)).toEqual(['miss','S20']);
+      expect(session.addEstimatedTip('phone',hit,key(),2,false)).toBe(true);
+      expect(match.currentVisit?.darts).toHaveLength(3);
+    });
+  }
 });
