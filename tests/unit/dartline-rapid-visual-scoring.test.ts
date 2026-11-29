@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {boardImageChangedFraction,sameTipSet,VisualScoringDeduper,
-  RapidVisualRecovery,ScoringSceneGate,DartArrivalPermit,DifficultDartProbe,separateCloseTip,arrivalTipSupport,localTipArrival,VISUAL_DUPLICATE_RETRY_MS} from '../../src/client/lib/rapidVisualScoring';
+  RapidVisualRecovery,ScoringSceneGate,DartArrivalPermit,ConfirmedModelRecovery,DifficultDartProbe,separateCloseTip,arrivalTipSupport,localTipArrival,VISUAL_DUPLICATE_RETRY_MS} from '../../src/client/lib/rapidVisualScoring';
 import {IdleTipRecovery, IDLE_RECOVERY_MIN_SEPARATION_MS} from '../../src/client/lib/idleTipRecovery';
 import type {TemporalFrame} from '../../src/client/lib/temporalDartEvidence';
 import type {BoardTip} from '../../src/shared/vision/types';
@@ -497,5 +497,53 @@ describe('isolated difficult-dart fallback',()=>{
     expect(gate.reserve('v',1,2000,estimated)).toBe(true);
     gate.acknowledge('v',2);
     expect(gate.recoverHiddenShaft('v',2,3000,b,b,guess)).toBe(false);
+  });
+});
+
+describe('v6.4.13 real phone: S17 and S4 confirmed, no physical impact, zero scores',()=>{
+  const s17={...tip(220000,290000),confidence:.97};
+  const s4={...tip(750000,720000),confidence:.94};
+  it('recovers each visible new dart once even if motion and pixel comparisons fail',()=>{
+    const recovery=new ConfirmedModelRecovery(),permit=new DartArrivalPermit(),photo=board();
+    const known:BoardTip[]=[];
+    for(const count of [0,1]){
+      const start=1000+count*1500;
+      expect(recovery.observe('v',count,start,{},[s17,s4],known,true)).toBeNull();
+      expect(recovery.observe('v',count,start+350,{},[s17,s4],known,true)).toBeNull();
+      const candidate=recovery.observe('v',count,start+700,{},[s17,s4],known,true);
+      expect(candidate).toEqual(count===0?s17:s4);
+      expect(permit.available('v',count,start+700)).toBe(false);
+      expect(permit.recoverConfirmedModel('v',count,start+700,photo,candidate!)).toBe(true);
+      expect(permit.reserve('v',count,start+700,candidate!)).toBe(true);
+      expect(permit.recoverConfirmedModel('v',count,start+710,photo,candidate!)).toBe(false);
+      permit.acknowledge('v',count+1);known.push(candidate!);
+    }
+    for(let i=0;i<5;i++)
+      expect(recovery.observe('v',2,5000+i*350,{},[s17,s4],known,true)).toBeNull();
+  });
+  it('does not invent darts from a missing known point, low confidence, or unstable observations',()=>{
+    const r=new ConfirmedModelRecovery();
+    for(let i=0;i<5;i++){
+      expect(r.observe('v',1,1000+i*400,{},[s4],[s17],true)).toBeNull();
+      expect(r.observe('w',0,1000+i*400,{},[{...s4,confidence:.84}],[],true)).toBeNull();
+    }
+    for(let i=0;i<6;i++)
+      expect(r.observe('x',0,4000+i*400,{},i%2?[s4]:[s17],[],true)).toBeNull();
+  });
+  it('requires a verified reference and distinct completed current frames',()=>{
+    const r=new ConfirmedModelRecovery(),frame={};
+    for(let i=0;i<4;i++)
+      expect(r.observe('v',0,1000+i*400,{},[s17],[],false)).toBeNull();
+    expect(r.observe('v',0,3000,frame,[s17],[],true)).toBeNull();
+    expect(r.observe('v',0,3400,frame,[s17],[],true)).toBeNull();
+    expect(r.observe('v',0,3800,{},[s17],[],true)).toBeNull();
+    expect(r.observe('v',0,4200,{},[s17],[],true)).toEqual(s17);
+  });
+  it('does not reuse a recovered report across a completed visit',()=>{
+    const p=new DartArrivalPermit(),photo=board();
+    expect(p.recoverConfirmedModel('v',0,1000,photo,s17)).toBe(true);
+    expect(p.reserve('v',0,1000,s17)).toBe(true);
+    p.acknowledge('next',0);
+    expect(p.available('next',0,1500)).toBe(false);
   });
 });
