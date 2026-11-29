@@ -365,6 +365,139 @@ export function separateCloseTip(tips:readonly BoardTip[],known:readonly {x:numb
  * reference and current camera pose are verified by the caller. No stale
  * model result, low confidence hallucination, or missing known dart can
  * open a slot. No image processing and no additional inference. */
+type DetailProject=(t:BoardTip)=>readonly number[]|null;
+type DetailCheckpoint={photo:TemporalFrame;project:DetailProject};
+const DETAIL_RADIUS=24;
+
+/** Registered, high-resolution LOCAL evidence. Compare the same physical
+ * board point at each frame's own projected pose. Estimate illumination
+ * and small alignment changes on the outer ring, not the dart itself.
+ * The old 256px motion, removal and duplicate thresholds are unchanged. */
+export function detailedTipEvidence(before:TemporalFrame,after:TemporalFrame,
+  from:readonly number[]|null,to:readonly number[]|null):boolean {
+  if(!from||!to||from.length<2||to.length<2||
+    ![...from,...to].every(Number.isFinite)||
+    before.width!==after.width||before.height!==after.height||
+    before.width<384||before.height<384||
+    before.data.length!==before.width*before.height*4||
+    after.data.length!==before.data.length)return false;
+  const w=before.width,h=before.height,a=before.data,b=after.data;
+  const ax=Math.round(from[0]*(w-1)),ay=Math.round(from[1]*(h-1));
+  const bx=Math.round(to[0]*(w-1)),by=Math.round(to[1]*(h-1));
+  if([ax,bx].some(x=>x<30||x>=w-30)||[ay,by].some(y=>y<30||y>=h-30))return false;
+  const q=(v:number[],p:number)=>{v.sort((x,y)=>x-y);return v[Math.min(v.length-1,Math.floor(v.length*p))]??0;};
+  let best:{dx:number;dy:number;offset:number[];noise:number;cost:number}|null=null;
+  for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){
+    const dr:number[]=[],dg:number[]=[],db:number[]=[];
+    for(let y=-27;y<=27;y+=5)for(let x=-27;x<=27;x+=5){
+      const r=x*x+y*y;if(r<19*19||r>29*29)continue;
+      const i=((ay+y+dy)*w+ax+x+dx)*4,j=((by+y)*w+bx+x)*4;
+      dr.push(b[j]-a[i]);dg.push(b[j+1]-a[i+1]);db.push(b[j+2]-a[i+2]);
+    }
+    const offset=[q(dr.slice(),.5),q(dg.slice(),.5),q(db.slice(),.5)];
+    if(offset.some(v=>Math.abs(v)>42))continue;
+    const errors=dr.map((v,i)=>Math.max(Math.abs(v-offset[0]),Math.abs(dg[i]-offset[1]),Math.abs(db[i]-offset[2])));
+    const noise=q(errors,.60),cost=noise+.25*q(errors,.80)+.2*(Math.abs(dx)+Math.abs(dy));
+    if(!best||cost<best.cost)best={dx,dy,offset,noise,cost};
+  }
+  if(!best||best.noise>16)return false;
+  const {dx,dy,offset,noise}=best,limit=Math.max(9,noise*2+6),r=DETAIL_RADIUS,n=2*r+1;
+  const mask=new Uint8Array(n*n);
+  let changed=0,valid=0;
+  for(let y=-r;y<=r;y++)for(let x=-r;x<=r;x++){
+    if(x*x+y*y>r*r)continue;valid++;
+    const i=((ay+y+dy)*w+ax+x+dx)*4,j=((by+y)*w+bx+x)*4;
+    const color=[b[j]-offset[0],b[j+1]-offset[1],b[j+2]-offset[2]];
+    const diff=(p:number)=>Math.max(Math.abs(color[0]-a[p]),Math.abs(color[1]-a[p+1]),Math.abs(color[2]-a[p+2]));
+    if(diff(i)<=limit)continue;
+    // A tiny wire displacement should match a neighboring reference
+    // pixel. The finer snapshot retains thin real edges at this scale.
+    if(Math.min(diff(i-4),diff(i+4),diff(i-4*w),diff(i+4*w))<=limit)continue;
+    mask[(y+r)*n+x+r]=1;changed++;
+  }
+  if(changed<10||changed/valid>.30)return false;
+  for(let i=0;i<mask.length;i++){
+    if(!mask[i])continue;
+    const stack=[i];mask[i]=0;let size=0,near=false,minX=n,minY=n,maxX=0,maxY=0;
+    while(stack.length){
+      const p=stack.pop()!,x=p%n,y=Math.floor(p/n);size++;
+      minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);
+      if((x-r)**2+(y-r)**2<=16**2)near=true;
+      for(let yy=Math.max(0,y-1);yy<=Math.min(n-1,y+1);yy++)
+        for(let xx=Math.max(0,x-1);xx<=Math.min(n-1,x+1);xx++){
+          const k=yy*n+xx;if(mask[k]){mask[k]=0;stack.push(k);}
+        }
+    }
+    if(size>=10&&near&&Math.max(maxX-minX,maxY-minY)>=5)return true;
+  }
+  return false;
+}
+
+/** Two distinct detailed snapshots can independently support a moderately
+ * confident point. Track candidates individually, so a missing old dart
+ * or unrelated weak model point cannot suppress a real new one. Freeze
+ * the empty scene and advance the occupied checkpoint only on server ACK. */
+export class DetailedArrivalRecovery {
+  private key='';
+  private count=0;
+  private empty:DetailCheckpoint|null=null;
+  private accepted:DetailCheckpoint|null=null;
+  private pending:{key:string;count:number;checkpoint:DetailCheckpoint;low:TemporalFrame}|null=null;
+  private lastFrame:unknown=null;
+  private lastAt=0;
+  private tracks:{tip:BoardTip;at:number;since:number;hits:number}[]=[];
+  reset():void{
+    this.key='';this.count=0;this.empty=null;this.accepted=null;this.pending=null;
+    this.lastFrame=null;this.lastAt=0;this.tracks=[];
+  }
+  acknowledge(key:string,count:number,low:TemporalFrame|null):void{
+    if(key!==this.key||count<this.count){
+      this.key=key;this.count=count;this.accepted=count===0?this.empty:null;
+      this.pending=null;this.lastFrame=null;this.lastAt=0;this.tracks=[];return;
+    }
+    if(count!==this.count){
+      this.accepted=this.pending&&this.pending.key===key&&this.pending.count===this.count&&
+        count===this.count+1&&low===this.pending.low?this.pending.checkpoint:null;
+      this.count=count;this.pending=null;this.lastFrame=null;this.lastAt=0;this.tracks=[];
+    }
+  }
+  notePending(key:string,count:number,photo:TemporalFrame|null,project:DetailProject|null,low:TemporalFrame):void{
+    if(key!==this.key||count!==this.count||!photo||!project)return;
+    if(!this.pending||this.pending.low!==low)
+      this.pending={key,count,checkpoint:{photo,project},low};
+  }
+  observe(key:string,count:number,now:number,frame:unknown,photo:TemporalFrame|null,
+    project:DetailProject|null,tips:readonly BoardTip[],known:readonly {x:number;y:number}[],
+    verifiedEmpty:boolean):BoardTip|null{
+    this.acknowledge(key,count,null);
+    if(!key||count<0||count>=3||!frame||frame===this.lastFrame||
+       !photo||!project||!Number.isFinite(now)||now<=0||known.length!==count)return null;
+    if(this.lastAt&&now-this.lastAt<200)return null;
+    this.lastFrame=frame;this.lastAt=now;
+    if(count===0&&!tips.length&&verifiedEmpty&&!this.empty){
+      this.empty={photo,project};this.accepted=this.empty;this.tracks=[];return null;
+    }
+    const base=this.accepted;
+    if(!base)return null;
+    const prior=this.tracks,next:typeof prior=[];
+    // Nearby/obscured candidates remain the responsibility of the dedicated
+    // close-tip/shaft paths; this path targets ordinary missed darts.
+    for(const t of tips){
+      if(t.estimate||t.confidence<.45||!Number.isFinite(t.confidence)||
+        boardImpactRegion(t.x,t.y)==='outside'||
+        (boardImpactRegion(t.x,t.y)==='miss'&&t.confidence<.65)||
+        known.some(k=>Math.hypot(t.x-k.x,t.y-k.y)<22000))continue;
+      if(!detailedTipEvidence(base.photo,photo,base.project(t),project(t)))continue;
+      const old=prior.find(p=>now-p.at<=1800&&Math.hypot(p.tip.x-t.x,p.tip.y-t.y)<11000);
+      next.push({tip:t,at:now,since:old?.since??now,hits:(old?.hits??0)+1});
+    }
+    this.tracks=next;
+    return next.filter(p=>p.hits>=(p.tip.confidence>=.65?2:3)&&
+      now-p.since>=(p.tip.confidence>=.65?200:400))
+      .sort((a,b)=>b.tip.confidence-a.tip.confidence)[0]?.tip??null;
+  }
+}
+
 export class ConfirmedModelRecovery {
   private key='';
   private count=-1;
@@ -588,6 +721,21 @@ export class DartArrivalPermit {
   /** Last-resort model cardinality proof. Only called with a fresh
    * independently repeated full visible set, after normal scoring fails.
    * Keep the ordinary one-slot reservation and server count guard. */
+  /** The detailed verifier supplies independent, registered local pixels
+   * and repeated model readings. A noisy low-resolution motion sampler
+   * must not veto it indefinitely. Never displace another queued/claimed
+   * event; ordinary count and visit reservation remains mandatory. */
+  recoverDetailedModel(key:string,count:number,now:number,photo:TemporalFrame|null,candidate:BoardTip):boolean {
+    this.acknowledge(key,count);
+    if(!key||count<0||count>=3||!photo||candidate.estimate||candidate.confidence<.45||
+       boardImpactRegion(candidate.x,candidate.y)==='outside'||
+       (boardImpactRegion(candidate.x,candidate.y)==='miss'&&candidate.confidence<.65)||
+       this.claimed||this.queued.length||this.queuedHead)return false;
+    this.began=0;this.peak=0;this.burstBefore=null;this.blockedUntil=0;
+    this.before=null;this.eventPhoto=photo;this.permitAt=now;
+    this.persistent=true;this.queuedHead=false;this.recovery=null;
+    return true;
+  }
   recoverConfirmedModel(key:string,count:number,now:number,photo:TemporalFrame|null,
     candidate:BoardTip):boolean{
     this.acknowledge(key,count);
