@@ -270,9 +270,18 @@ def verify(root: Path) -> None:
             and 'filled!==3 && !locked' in
               (root/'src/server/scoring/verifiedBoardClear.ts').read_text(encoding='utf-8')
         ),
+        'Difficult fallback is secondary to ordinary scoring and uses independent state': (
+            'const tryClose=()=>!estimated' in scorer
+            and 'chosen=tryClose();closeRescue=!!chosen' in scorer
+            and 'frame===confirmedModelFrame.current' in scorer
+            and 'difficultProbe.current.claim(' in scorer
+            and 'hiddenShaftEvidence.current.observe(' in scorer
+            and 'arrivalPermit.current.recoverHiddenShaft(' in scorer
+            and "bounded.label!=='miss'" in scorer
+        ),
         'Release marker and visible version match': (
-            marker == 'dartline-v6.4.11-locked-visit-RC'
-            and 'DARTLINE v6.4.11 RC · NOT RELEASED' in hud
+            marker == 'dartline-v6.4.13-isolated-recovery-RC'
+            and 'DARTLINE v6.4.13 RC · NOT RELEASED' in hud
             and '<summary>Camera Diagnostics' in hud
             and 'No scorer trace received' in hud
             and 'Context ' in scorer
