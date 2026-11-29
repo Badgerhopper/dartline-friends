@@ -1595,12 +1595,74 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
         }
       }
       const guess=temporalDartTracker.current.observe(image,now,""")
+    # Live v6.4.13 phone trace: two repeatedly confirmed S17/S4 points,
+    # zero sampled impacts, no local corroboration, and zero scores.
+    # The model must not be held hostage by an unrelated motion detector.
+    # Preserve the primary path, but allow a separately verified complete
+    # model set to create exactly one guarded score when it rejects a dart.
+    source=scorer.read_text(encoding='utf-8')
+    scorer.write_text("import { ConfirmedModelRecovery } from '../../lib/rapidVisualScoring';\n"+source,encoding='utf-8')
+    patch(scorer,
+      '  const difficultProbe=useRef(new DifficultDartProbe());',
+      '  const difficultProbe=useRef(new DifficultDartProbe());\n  const modelRecovery=useRef(new ConfirmedModelRecovery());')
+    patch(scorer,
+      '  const onTipsWithMeter = useCallback((tips: BoardTip[], ms: number) => {',
+      '  const onTipsWithMeter = useCallback((tips: BoardTip[], ms: number) => {\n    let modelCandidate:BoardTip|null=null;')
+    patch(scorer,
+      '      const shadow=frame.shadowRescue===true;',
+      """      const shadow=frame.shadowRescue===true;
+      if(!shadow && !visitContext.current.locked)
+        modelCandidate=modelRecovery.current.observe(visitContext.current.key,
+          visitContext.current.dartsRecorded,now,frame,current,acknowledgedTips.current,
+          visualBoardReturn.current.hasEmptyReference && Boolean(frame.temporalPhoto));""")
+    patch(scorer,
+      """      if(!tips.length)return;
+    }
+    if(!visitContext.current.active&&!takeoutExclusive.current&&!tips.some(t=>t.estimate)){""",
+      """      if(!tips.length && modelCandidate)tips=[modelCandidate];
+      if(!tips.length)return;
+    }
+    if(!visitContext.current.active&&!takeoutExclusive.current&&!tips.some(t=>t.estimate)){""")
+    patch(scorer,
+      """      if(!chosen){
+        chosen=tryClose();closeRescue=!!chosen;
+      }
+      if(!chosen){""",
+      """      const tryModel=()=>!estimated && !ctx.locked && modelCandidate &&
+        arrivalPermit.current.recoverConfirmedModel(ctx.key,ctx.dartsRecorded,when,photo,modelCandidate)?
+        modelCandidate:null;
+      if(!chosen){
+        chosen=tryClose();closeRescue=!!chosen;
+      }
+      if(!chosen){
+        chosen=tryModel();
+        if(chosen)trace('Confirmed model recovery: '+scoreFromBoardCoords(chosen.x,chosen.y).label+
+          ' without sampled impact');
+      }
+      if(!chosen){""")
+    patch(scorer,
+      """          const close=tryClose();
+          if(!close){trace('Score suppressed: no new physical impact');return;}
+          chosen=close;closeRescue=true;""",
+      """          const close=tryClose();
+          const fallback=close??tryModel();
+          if(!fallback){trace('Score suppressed: no new physical impact');return;}
+          chosen=fallback;closeRescue=!!close;
+          if(!close)trace('Confirmed model recovery: '+scoreFromBoardCoords(chosen.x,chosen.y).label);""")
+    # A model-only recovery has already required three distinct strong
+    # observations and the complete known set. Do not demand the missing
+    # local patch again for a high-confidence physical-rim hit.
+    # The existing server still checks the precise visit and dart count.
+    source=scorer.read_text(encoding='utf-8')
+    source=source.replace('        difficultProbe.current.reset();',
+      '        difficultProbe.current.reset();\n        modelRecovery.current.reset();')
+    scorer.write_text(source,encoding='utf-8')
     # Keep the visible release identifier synchronized with the build.
     for target in (scorer,hud):
         source=target.read_text(encoding='utf-8')
-        target.write_text(source.replace('v6.4.9','v6.4.13'),encoding='utf-8')
+        target.write_text(source.replace('v6.4.9','v6.4.14'),encoding='utf-8')
     (root/'src/client/public/dartline-build.txt').write_text(
-      'dartline-v6.4.13-isolated-recovery-RC\n',
+      'dartline-v6.4.14-confirmed-model-RC\n',
       encoding='utf-8')
     print('DartLine v6 DRAFT physical board-only MISS recognition enabled')
 
