@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {boardImageChangedFraction,sameTipSet,VisualScoringDeduper,
-  RapidVisualRecovery,ScoringSceneGate,DartArrivalPermit,arrivalTipSupport,localTipArrival,VISUAL_DUPLICATE_RETRY_MS} from '../../src/client/lib/rapidVisualScoring';
+  RapidVisualRecovery,ScoringSceneGate,DartArrivalPermit,DifficultDartProbe,separateCloseTip,arrivalTipSupport,localTipArrival,VISUAL_DUPLICATE_RETRY_MS} from '../../src/client/lib/rapidVisualScoring';
 import {IdleTipRecovery, IDLE_RECOVERY_MIN_SEPARATION_MS} from '../../src/client/lib/idleTipRecovery';
 import type {TemporalFrame} from '../../src/client/lib/temporalDartEvidence';
 import type {BoardTip} from '../../src/shared/vision/types';
@@ -451,5 +451,51 @@ describe('real-device missed third dart with no sampled impact',()=>{
     const real={...tip(650000),confidence:.38},phantom=tip(750000);
     expect(gate.choose([old,phantom,real],[old],undefined,t=>t===real)).toEqual(real);
     expect(gate.choose([old,phantom],[old],undefined,()=>false)).toBeNull();
+  });
+});
+
+describe('isolated difficult-dart fallback',()=>{
+  it('does not run on first dart, completed visits, pending primary scores, or unchanged scenes',()=>{
+    const gate=new DifficultDartProbe(),a=board(),b=board();shaft(b,90,100);
+    expect(gate.claim('v',0,4000,1000,{},a,b,false)).toBe(false);
+    expect(gate.claim('v',3,4000,1000,{},a,b,false)).toBe(false);
+    expect(gate.claim('v',1,4000,1000,{},a,b,true)).toBe(false);
+    expect(gate.claim('v',1,4000,1000,{},a,a,false)).toBe(false);
+    expect(gate.claim('v',1,4900,1000,{},a,board(220),false)).toBe(false);
+  });
+  it('runs only on distinct completed scans with new pixels and a stalled later slot',()=>{
+    const gate=new DifficultDartProbe(),a=board(),b=board();shaft(b,90,100);
+    const one={},two={};
+    expect(gate.claim('v',1,1500,1000,one,a,b,false)).toBe(false);
+    expect(gate.claim('v',1,2900,1000,one,a,b,false)).toBe(true);
+    expect(gate.claim('v',1,3800,1000,one,a,b,false)).toBe(false);
+    expect(gate.claim('v',1,3300,1000,two,a,b,false)).toBe(false);
+    expect(gate.claim('v',1,3900,1000,two,a,b,false)).toBe(true);
+    expect(gate.claim('v',2,4200,4000,{},b,b,false)).toBe(false);
+  });
+  it('recovers independently resolved close darts without lowering the primary threshold',()=>{
+    const gate=new DartArrivalPermit(),a=board(),b=board();shaft(b,80,100);
+    const old=tip(500000),oldSeen=tip(500500),close=tip(508000);
+    const project=()=>[.35,.39];
+    expect(gate.recoverLocatedArrival('v',1,2000,a,b,close,[old],project,true)).toBe(false);
+    expect(separateCloseTip([close],[old],()=>1)).toBeNull();
+    expect(separateCloseTip([oldSeen,close],[old],()=>0)).toBeNull();
+    expect(gate.recoverCloseArrival('v',1,2000,a,b,[oldSeen,close],[old],project)).toBe(close);
+    expect(gate.reserve('v',1,2000,close)).toBe(true);
+    gate.acknowledge('v',2);
+    expect(gate.recoverCloseArrival('v',2,3000,b,b,[oldSeen,close,tip(520000)],[old,close],project)).toBeNull();
+  });
+  it('requires an actual newly visible shaft for hidden recovery',()=>{
+    const gate=new DartArrivalPermit(),a=board(),b=board();shaft(b,90,100);
+    const guess={x:88/W,y:100/W,confidence:.85,length:40,area:100,changeFraction:.003,
+      obscured:true,axis:{x:-1,y:0,ratio:2},
+      hiddenRange:{startX:90/W,startY:100/W,endX:86/W,endY:100/W}};
+    expect(gate.recoverHiddenShaft('v',1,2000,a,a,guess)).toBe(false);
+    expect(gate.recoverHiddenShaft('v',1,2000,a,b,{...guess,hiddenRange:undefined})).toBe(false);
+    expect(gate.recoverHiddenShaft('v',1,2000,a,b,guess)).toBe(true);
+    const estimated={...tip(500000),estimate:{visitKey:'v',expectedCount:1}};
+    expect(gate.reserve('v',1,2000,estimated)).toBe(true);
+    gate.acknowledge('v',2);
+    expect(gate.recoverHiddenShaft('v',2,3000,b,b,guess)).toBe(false);
   });
 });
