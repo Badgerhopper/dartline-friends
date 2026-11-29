@@ -547,3 +547,13 @@ describe('v6.4.13 real phone: S17 and S4 confirmed, no physical impact, zero sco
     expect(p.available('next',0,1500)).toBe(false);
   });
 });
+
+it('does not let a repeated .84-.86 false third tip block or duplicate a .99 real dart',()=>{
+  const r=new ConfirmedModelRecovery(),old={...tip(500000,780000),confidence:.91},
+    real={...tip(500000,735000),confidence:.99},phantom={...tip(525000,775000),confidence:.86};
+  expect(r.observe('v',1,1000,{},[old,real,phantom],[old],true)).toBeNull();
+  expect(r.observe('v',1,1400,{},[old,real,{...phantom,confidence:.84}],[old],true)).toBeNull();
+  expect(r.observe('v',1,1800,{},[old,real,phantom],[old],true)).toEqual(real);
+  for(let i=0;i<6;i++)
+    expect(r.observe('v',2,2200+i*400,{},[old,real,phantom],[old,real],true)).toBeNull();
+});
