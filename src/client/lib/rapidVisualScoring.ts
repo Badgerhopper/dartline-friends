@@ -1,4 +1,5 @@
 import type { BoardTip } from '../../shared/vision/types';
+import { boardImpactRegion } from './physicalBoardImpact';
 import { detectTemporalDart, localColorResidual, type TemporalFrame, type TemporalGuess } from './temporalDartEvidence';
 
 /**
@@ -336,6 +337,7 @@ export function separateCloseTip(tips:readonly BoardTip[],known:readonly {x:numb
   support:(tip:BoardTip)=>number):BoardTip|null {
   if(known.length<1||known.length>=3||tips.length<=known.length||tips.length>6)return null;
   const candidates=tips.filter(t=>!t.estimate&&t.confidence>=.65&&
+    (boardImpactRegion(t.x,t.y)==='score'||(boardImpactRegion(t.x,t.y)==='miss'&&t.confidence>=.80))&&
     known.every(k=>Math.hypot(t.x-k.x,t.y-k.y)>=5000)&&
     known.some(k=>Math.hypot(t.x-k.x,t.y-k.y)<30000));
   for(const t of candidates){
