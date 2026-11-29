@@ -279,9 +279,16 @@ def verify(root: Path) -> None:
             and 'arrivalPermit.current.recoverHiddenShaft(' in scorer
             and "bounded.label!=='miss'" in scorer
         ),
+        'Confirmed model fallback is independent of motion and remains count guarded': (
+            'modelRecovery.current.observe(' in scorer
+            and 'arrivalPermit.current.recoverConfirmedModel(' in scorer
+            and 'chosen=tryModel()' in scorer
+            and 'if(!tips.length && modelCandidate)tips=[modelCandidate]' in scorer
+            and 'if(!shadow && !visitContext.current.locked)' in scorer
+        ),
         'Release marker and visible version match': (
-            marker == 'dartline-v6.4.13-isolated-recovery-RC'
-            and 'DARTLINE v6.4.13 RC · NOT RELEASED' in hud
+            marker == 'dartline-v6.4.14-confirmed-model-RC'
+            and 'DARTLINE v6.4.14 RC · NOT RELEASED' in hud
             and '<summary>Camera Diagnostics' in hud
             and 'No scorer trace received' in hud
             and 'Context ' in scorer
