@@ -283,12 +283,20 @@ def verify(root: Path) -> None:
             'modelRecovery.current.observe(' in scorer
             and 'arrivalPermit.current.recoverConfirmedModel(' in scorer
             and 'chosen=tryModel()' in scorer
-            and 'if(!tips.length && modelCandidate)tips=[modelCandidate]' in scorer
+            and 'if(!tips.length && (detailCandidate||modelCandidate))' in scorer
             and 'if(!shadow && !visitContext.current.locked)' in scorer
         ),
+        'Detailed scoring evidence independent of the 256px sampler': (
+            'readTemporalCamera(video,detailCanvas,512)' in runtime
+            and 'detailRecovery.current.observe(' in scorer
+            and 'detailRecovery.current.acknowledge(msg.key,msg.dartsRecorded,acknowledgedPhoto)' in scorer
+            and 'detailRecovery.current.notePending(' in scorer
+            and 'arrivalPermit.current.recoverDetailedModel(' in scorer
+            and 'chosen=tryDetail()' in scorer
+        ),
         'Release marker and visible version match': (
-            marker == 'dartline-v6.4.14-confirmed-model-RC'
-            and 'DARTLINE v6.4.14 RC · NOT RELEASED' in hud
+            marker == 'dartline-v6.4.15-detailed-evidence-RC'
+            and 'DARTLINE v6.4.15 RC · NOT RELEASED' in hud
             and '<summary>Camera Diagnostics' in hud
             and 'No scorer trace received' in hud
             and 'Context ' in scorer
