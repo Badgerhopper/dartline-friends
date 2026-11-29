@@ -360,6 +360,45 @@ export function separateCloseTip(tips:readonly BoardTip[],known:readonly {x:numb
   return null;
 }
 
+/** Independently repeat the complete currently visible model set before
+ * recovering a score rejected by the pixel/impact gates. The empty-board
+ * reference and current camera pose are verified by the caller. No stale
+ * model result, low confidence hallucination, or missing known dart can
+ * open a slot. No image processing and no additional inference. */
+export class ConfirmedModelRecovery {
+  private key='';
+  private count=-1;
+  private frame:unknown=null;
+  private started=0;
+  private lastAt=0;
+  private hits=0;
+  private set:BoardTip[]=[];
+  reset():void{this.key='';this.count=-1;this.frame=null;this.started=0;this.lastAt=0;this.hits=0;this.set=[];}
+  observe(key:string,count:number,now:number,frame:unknown,tips:readonly BoardTip[],
+    known:readonly {x:number;y:number}[],verifiedReference:boolean):BoardTip|null{
+    if(key!==this.key||count!==this.count){this.reset();this.key=key;this.count=count;}
+    if(!key||count<0||count>=3||!verifiedReference||known.length!==count||
+       !frame||frame===this.frame||!Number.isFinite(now)||now<=0)return null;
+    if(this.lastAt&&now-this.lastAt<250)return null;
+    this.frame=frame;
+    const points=tips.filter(t=>!t.estimate&&Number.isFinite(t.x)&&Number.isFinite(t.y)&&
+      Number.isFinite(t.confidence)&&t.confidence>=.30&&boardImpactRegion(t.x,t.y)!=='outside');
+    const newPoints=points.filter(t=>known.every(k=>Math.hypot(k.x-t.x,k.y-t.y)>=14500));
+    const oldPoints=points.filter(t=>!newPoints.includes(t));
+    const valid=points.length>count&&points.length<=3&&oldPoints.length===count&&
+      newPoints.every(t=>t.confidence>=.85)&&
+      sameTipSet(oldPoints,known.map(k=>({...k,confidence:1})))&&
+      points.every((t,i)=>points.every((u,j)=>i===j||Math.hypot(t.x-u.x,t.y-u.y)>=14500));
+    if(!valid){this.set=[];this.hits=0;this.started=0;this.lastAt=now;return null;}
+    if(!this.hits||now-this.lastAt>2200||!sameTipSet(this.set,points)){
+      this.started=now;this.hits=1;
+    }else this.hits++;
+    this.lastAt=now;this.set=points.map(t=>({...t}));
+    if(this.hits<3||now-this.started<650)return null;
+    return [...newPoints].sort((a,b)=>b.confidence-a.confidence)[0]??null;
+  }
+}
+
 export class DartArrivalPermit {
   private key='';
   private count=0;
@@ -540,6 +579,20 @@ export class DartArrivalPermit {
     if(support<20)return false;
     this.before=before;this.eventPhoto=photo;this.permitAt=now;
     this.persistent=true;this.queuedHead=false;this.recovery=null;
+    return true;
+  }
+  /** Last-resort model cardinality proof. Only called with a fresh
+   * independently repeated full visible set, after normal scoring fails.
+   * Keep the ordinary one-slot reservation and server count guard. */
+  recoverConfirmedModel(key:string,count:number,now:number,photo:TemporalFrame|null,
+    candidate:BoardTip):boolean{
+    this.acknowledge(key,count);
+    if(!key||count<0||count>=3||!photo||candidate.estimate||candidate.confidence<.85||
+       boardImpactRegion(candidate.x,candidate.y)==='outside'||this.claimed||this.began||
+       this.queued.length||this.queuedHead||now<this.blockedUntil)return false;
+    if(this.permitAt&&!this.available(key,count,now))return false;
+    if(!this.permitAt){this.before=null;this.eventPhoto=photo;this.permitAt=now;
+      this.persistent=true;this.queuedHead=false;this.recovery=null;}
     return true;
   }
   available(key:string,count:number,now:number):boolean {
