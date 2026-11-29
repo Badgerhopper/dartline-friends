@@ -1,6 +1,5 @@
 import type { BoardTip } from '../../shared/vision/types';
 import { boardImpactRegion } from './physicalBoardImpact';
-import { scoreFromBoardCoords } from '../../shared/scoring';
 
 /**
  * Recover a missed throw even when motion gating saw no impact. Background
@@ -49,21 +48,11 @@ function median(values: number[]): number {
 
 function representative(candidate: Candidate): BoardTip {
   const window = candidate.observations.slice(-3);
-  const center={
+  return {
     x: Math.round(median(window.map((o) => o.x))),
     y: Math.round(median(window.map((o) => o.y))),
     confidence: Math.max(...window.map((o) => o.confidence)),
   };
-  // If a point straddles a wire, coordinate averaging can move it into
-  // a scoring bed that most independent observations did not support.
-  // Preserve the normal median unless a strict majority disagrees.
-  const labels=window.map(o=>scoreFromBoardCoords(o.x,o.y).label);
-  const majority=labels.find(label=>labels.filter(l=>l===label).length>window.length/2);
-  if(!majority||scoreFromBoardCoords(center.x,center.y).label===majority)return center;
-  const supported=window.filter((_,i)=>labels[i]===majority);
-  const nearest=supported.sort((a,b)=>
-    Math.hypot(a.x-center.x,a.y-center.y)-Math.hypot(b.x-center.x,b.y-center.y))[0];
-  return {...nearest,confidence:center.confidence};
 }
 
 /**
@@ -189,9 +178,7 @@ export class IdleTipRecovery {
     for (const candidate of next) {
       if (candidate.emitted) continue;
       const strongest = Math.max(...candidate.observations.map(o => o.confidence));
-      const labels=candidate.observations.slice(-2).map(o=>scoreFromBoardCoords(o.x,o.y).label);
-      const wireDisagreement=labels.length===2 && labels[0]!==labels[1];
-      const required = strongest >= IDLE_RECOVERY_STRONG_CONFIDENCE && !candidate.intermittent && !wireDisagreement ? 2 : 3;
+      const required = strongest >= IDLE_RECOVERY_STRONG_CONFIDENCE && !candidate.intermittent ? 2 : 3;
       if (candidate.count < required) continue;
       candidate.emitted = true;
       newlyConfirmed = true;
