@@ -1514,12 +1514,93 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
     patch(scorer,
       'Date.now()-lastRawCandidateAt.current<1400);',
       'Date.now()-lastRawCandidateAt.current<1400 && recoveryStats.current.completed%5!==4);')
+    # Keep v6.4.11's model tracking and ordinary score selection intact.
+    # Only invoke the close-tip rescue when the existing path cannot choose
+    # or cannot establish a physical permit. No extra inference is launched.
+    source=scorer.read_text(encoding='utf-8')
+    scorer.write_text("import { DifficultDartProbe } from '../../lib/rapidVisualScoring';\n"+
+      "import { scoreHiddenTip } from '../../lib/physicalBoardImpact';\n"+source,encoding='utf-8')
+    patch(scorer,
+      '      const chosen=arrivalPermit.current.choose(tips,acknowledgedTips.current,support,',
+      '      let chosen=arrivalPermit.current.choose(tips,acknowledgedTips.current,support,')
+    patch(scorer,
+      """      if(!chosen){
+        if(arrivalPermit.current.retireUnresolvedHead(when)){""",
+      """      let closeRescue=false;
+      const tryClose=()=>!estimated && inverse && runtime && ctx.dartsRecorded>0 &&
+        acknowledgedTips.current.length===ctx.dartsRecorded?
+        arrivalPermit.current.recoverCloseArrival(ctx.key,ctx.dartsRecorded,when,
+          arrivalPermit.current.beforePhoto??sceneGate.current.acceptedPhoto,photo,tips,
+          acknowledgedTips.current,t=>boardToNormalized([t.x,t.y],inverse,
+            sliderValueToLensK1(runtime.lensCalibration))):null;
+      if(!chosen){
+        chosen=tryClose();closeRescue=!!chosen;
+      }
+      if(!chosen){
+        if(arrivalPermit.current.retireUnresolvedHead(when)){""")
+    patch(scorer,
+      """        if(!recovered){trace('Score suppressed: no new physical impact');return;}
+        trace('Confirmed visible arrival: local foreground recovery');""",
+      """        if(!recovered){
+          const close=tryClose();
+          if(!close){trace('Score suppressed: no new physical impact');return;}
+          chosen=close;closeRescue=true;
+        }
+        trace(closeRescue?'Confirmed separately resolved close tip':'Confirmed visible arrival: local foreground recovery');""")
+    # Separate tracker; do not reset, alter, or feed the ordinary tracker.
+    patch(scorer,
+      '  const persistentArrival=useRef(new PersistentDartEvidence());',
+      '  const persistentArrival=useRef(new PersistentDartEvidence());\n  const hiddenShaftEvidence=useRef(new PersistentDartEvidence());\n  const difficultProbe=useRef(new DifficultDartProbe());')
+    source=scorer.read_text(encoding='utf-8')
+    source=source.replace('        persistentArrival.current.reset();',
+      '        persistentArrival.current.reset();\n        hiddenShaftEvidence.current.reset();\n        difficultProbe.current.reset();')
+    scorer.write_text(source,encoding='utf-8')
+    # The secondary shape scan runs only AFTER an actual model frame was
+    # handled, only on dart two or three, and only when new sparse pixels
+    # are present and no score/impact is pending. Its own state never
+    # interferes with the regular witnessed-impact physical fallback.
+    patch(scorer,
+      """      const guess=temporalDartTracker.current.observe(image,now,""",
+      """      if(decodedFrameId!==null && frame===confirmedModelFrame.current &&
+         frame.photoCapturedAt && frame.photoCapturedAt>=dartCountBoundaryAt.current &&
+         locatedVideoSource.current===stream && lastLocatedAt.current>0 &&
+         now-lastLocatedAt.current<=12000 && ctx.dartsRecorded>0 &&
+         acknowledgedTips.current.length===ctx.dartsRecorded &&
+         !arrivalPermit.current.bufferedCount && !arrivalPermit.current.pending &&
+         !sceneGate.current.hasPendingReport(now) &&
+         difficultProbe.current.claim(ctx.key,ctx.dartsRecorded,now,dartCountBoundaryAt.current,
+           frame,sceneGate.current.acceptedPhoto,image,false)){
+        const hidden=hiddenShaftEvidence.current.observe(ctx.key,ctx.dartsRecorded,
+          sceneGate.current.acceptedPhoto,image,visualBoardReturn.current.emptyReference,
+          visualBoardReturn.current.regionMask,decodedFrameId,now,inBoard,
+          g=>g.hiddenRange?(scoreHiddenTip(g,project)?.label??scorePhysicalDart(g,project)?.label??null):null,
+          g=>shaftCalibration.current.orient(g));
+        if(hidden?.hiddenRange){
+          const bounded=scoreHiddenTip(hidden,project);
+          const possible=bounded??scorePhysicalDart(hidden,project);
+          if(bounded && bounded.label!=='miss' &&
+             arrivalPermit.current.recoverHiddenShaft(ctx.key,ctx.dartsRecorded,now,
+               sceneGate.current.acceptedPhoto,image,hidden)){
+            deferredEstimate.current={key:ctx.key,count:ctx.dartsRecorded,at:now,photo:image,
+              tip:{x:bounded.x,y:bounded.y,confidence:hidden.confidence,
+                estimate:{visitKey:ctx.key,expectedCount:ctx.dartsRecorded}}};
+            trace('Secondary hidden shaft: '+bounded.label);
+            latestOnTips.current([deferredEstimate.current.tip],0);
+            return;
+          }
+          if(possible && window.parent!==window)
+            window.parent.postMessage({type:'dartline:temporal-guess',visitKey:ctx.key,
+              slot:ctx.dartsRecorded,x:possible.x,y:possible.y,label:possible.label,
+              confidence:hidden.confidence,obscured:true},window.location.origin);
+        }
+      }
+      const guess=temporalDartTracker.current.observe(image,now,""")
     # Keep the visible release identifier synchronized with the build.
     for target in (scorer,hud):
         source=target.read_text(encoding='utf-8')
-        target.write_text(source.replace('v6.4.9','v6.4.11'),encoding='utf-8')
+        target.write_text(source.replace('v6.4.9','v6.4.13'),encoding='utf-8')
     (root/'src/client/public/dartline-build.txt').write_text(
-      'dartline-v6.4.11-locked-visit-RC\n',
+      'dartline-v6.4.13-isolated-recovery-RC\n',
       encoding='utf-8')
     print('DartLine v6 DRAFT physical board-only MISS recognition enabled')
 

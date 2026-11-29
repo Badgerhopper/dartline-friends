@@ -92,7 +92,7 @@ for(const mode of ['normal','dark','rapid'] as const){
      await expect(panel).toHaveCount(0);
      console.log('STABLE_GUESS_UI_PASSED');
    }
-   for(let round=0;round<(mode==='normal'?3:mode==='dark'?2:2);round++){
+   for(let round=0;round<(mode==='normal'?4:mode==='dark'?2:2);round++){
      await expect(slots).toHaveText(['—','—','—']);
      for(const [index,name] of ['one','two','three'].entries()){
        const thrownAt=Date.now();
@@ -107,6 +107,13 @@ for(const mode of ['normal','dark','rapid'] as const){
          const stable=await slots.allTextContents();
          await page.waitForTimeout(1400);
          await expect(slots).toHaveText(stable);
+         if(mode==='normal' && round===2 && index===0){
+           // Let several independent scans finish with an already scored dart.
+           // No fallback may generate a phantom or stall the next ordinary throw.
+           await page.waitForTimeout(6500);
+           await expect(slots).toHaveText(stable);
+           console.log('IDLE_OCCUPIED_SCENE_PASSED');
+         }
        }
      }
      if(mode==='rapid')await expect.poll(async()=>(await slots.allTextContents()).filter(x=>x!=='—').length,{timeout:18000}).toBe(3);

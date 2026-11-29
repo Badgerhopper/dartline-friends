@@ -1,5 +1,6 @@
 import type { BoardTip } from '../../shared/vision/types';
-import { detectTemporalDart, localColorResidual, type TemporalFrame } from './temporalDartEvidence';
+import { boardImpactRegion } from './physicalBoardImpact';
+import { detectTemporalDart, localColorResidual, type TemporalFrame, type TemporalGuess } from './temporalDartEvidence';
 
 /**
  * The original server matches known physical tips one-to-one. This is a
@@ -296,6 +297,69 @@ export function localTipArrival(before:TemporalFrame|null,after:TemporalFrame|nu
  * cancels the burst. The thresholds are conservative, so an undetected
  * event requires manual correction rather than an invented extra throw.
  */
+/** A second-chance pass must never run for the first dart, while a
+ * primary report is pending, or more than once per completed inference.
+ * Sample cheaply before allocating any new masks. Normal inference keeps
+ * its original cadence and confirmation policy. */
+export class DifficultDartProbe {
+  private key='';
+  private count=0;
+  private frame:unknown=null;
+  private lastAt=0;
+  reset():void {this.key='';this.count=0;this.frame=null;this.lastAt=0;}
+  claim(key:string,count:number,now:number,slotAt:number,completed:unknown,
+    before:TemporalFrame|null,after:TemporalFrame|null,busy:boolean):boolean {
+    if(this.key!==key||this.count!==count){this.reset();this.key=key;this.count=count;}
+    if(!key||count<1||count>=3||busy||!completed||completed===this.frame||
+       !Number.isFinite(now)||now-slotAt<1800||now-this.lastAt<850||
+       !before||!after||before.width!==after.width||before.height!==after.height||
+       before.data.length!==after.data.length)return false;
+    this.frame=completed;this.lastAt=now;
+    // A lightweight, sparse screen for persistent new foreground. This
+    // is NOT proof of a dart: the independent shape verifier owns that.
+    let changed=0,samples=0;
+    for(let y=1;y<after.height;y+=3)
+      for(let x=(y%2)+1;x<after.width;x+=3){
+        const k=4*(y*after.width+x);
+        samples++;
+        if(Math.max(Math.abs(before.data[k]-after.data[k]),
+          Math.abs(before.data[k+1]-after.data[k+1]),
+          Math.abs(before.data[k+2]-after.data[k+2]))>=16)changed++;
+      }
+    return samples>0&&changed>=3&&changed/samples<.045;
+  }
+}
+
+/** Match existing points without using the proposed extra point. Require
+ * genuinely distinct, independently observed positions before relaxing
+ * the usual close-distance rejection. No globally lower threshold. */
+export function separateCloseTip(tips:readonly BoardTip[],known:readonly {x:number;y:number}[],
+  support:(tip:BoardTip)=>number):BoardTip|null {
+  if(known.length<1||known.length>=3||tips.length<=known.length||tips.length>6)return null;
+  const candidates=tips.filter(t=>!t.estimate&&t.confidence>=.65&&
+    (boardImpactRegion(t.x,t.y)==='score'||(boardImpactRegion(t.x,t.y)==='miss'&&t.confidence>=.80))&&
+    known.every(k=>Math.hypot(t.x-k.x,t.y-k.y)>=5000)&&
+    known.some(k=>Math.hypot(t.x-k.x,t.y-k.y)<30000));
+  for(const t of candidates){
+    const nearest=Math.min(...known.map(k=>Math.hypot(t.x-k.x,t.y-k.y)));
+    const others=tips.filter(p=>p!==t&&!p.estimate&&
+      Math.hypot(p.x-t.x,p.y-t.y)>=5000);
+    const used=new Set<number>();
+    function match(i:number):boolean{
+      if(i===known.length)return true;
+      for(let j=0;j<others.length;j++){
+        if(used.has(j)||Math.hypot(known[i].x-others[j].x,known[i].y-others[j].y)>=Math.min(14500,nearest*.7))continue;
+        used.add(j);
+        if(match(i+1))return true;
+        used.delete(j);
+      }
+      return false;
+    }
+    if(match(0)&&support(t)>=.65)return t;
+  }
+  return null;
+}
+
 export class DartArrivalPermit {
   private key='';
   private count=0;
@@ -432,6 +496,50 @@ export class DartArrivalPermit {
     // A stable tip near an already recorded point is not an independent
     // event. Close hits still require the actual impact witness.
     this.before=before;this.eventPhoto=photo;this.permitAt=now;this.persistent=true;this.queuedHead=false;
+    return true;
+  }
+  /** Called only after normal scoring failed to choose/recover a tip.
+   * Independent model confirmation, extra cardinality, one-to-one old
+   * matches and actual changed pixels are all mandatory. */
+  recoverCloseArrival(key:string,count:number,now:number,before:TemporalFrame|null,
+    photo:TemporalFrame|null,tips:readonly BoardTip[],known:readonly {x:number;y:number}[],
+    project:(tip:BoardTip)=>readonly number[]|null):BoardTip|null {
+    this.acknowledge(key,count);
+    if(!key||count<1||count>=3||known.length!==count||!before||!photo||
+       this.claimed||this.began||this.queued.length||this.queuedHead||now<this.blockedUntil)return null;
+    const t=separateCloseTip(tips,known,arrivalTipSupport(before,photo,project));
+    if(!t)return null;
+    if(!this.available(key,count,now)){
+      if(this.permitAt)return null;
+      this.before=before;this.eventPhoto=photo;this.permitAt=now;
+      this.persistent=true;this.queuedHead=false;this.recovery=null;
+    }
+    return t;
+  }
+
+  /** A persistent hidden shaft is independent evidence of a new throw.
+   * The caller requires three fresh shape sightings and a single-bed
+   * hidden interval. Do not borrow an existing impact or score twice. */
+  recoverHiddenShaft(key:string,count:number,now:number,before:TemporalFrame|null,
+    photo:TemporalFrame|null,guess:TemporalGuess):boolean {
+    this.acknowledge(key,count);
+    const range=guess.hiddenRange,axis=guess.axis;
+    if(!key||count<1||count>=3||!before||!photo||!range||!axis||
+       guess.confidence<.78||guess.length<20||this.claimed||this.permitAt||
+       this.queued.length||this.began||now<this.blockedUntil||
+       before.width!==photo.width||before.height!==photo.height)return false;
+    const d=scoringResidual(before,photo),w=photo.width,h=photo.height;
+    if(d.fraction>.045||d.largest<16)return false;
+    let support=0;
+    for(let along=3;along<=Math.min(guess.length,32);along++)
+      for(let lateral=-2;lateral<=2;lateral++){
+        const x=Math.round(range.startX*w-axis.x*along-axis.y*lateral);
+        const y=Math.round(range.startY*h-axis.y*along+axis.x*lateral);
+        if(x>=0&&x<w&&y>=0&&y<h&&d.bin[y*w+x])support++;
+      }
+    if(support<20)return false;
+    this.before=before;this.eventPhoto=photo;this.permitAt=now;
+    this.persistent=true;this.queuedHead=false;this.recovery=null;
     return true;
   }
   available(key:string,count:number,now:number):boolean {
