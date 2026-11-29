@@ -383,17 +383,21 @@ export class ConfirmedModelRecovery {
     this.frame=frame;
     const points=tips.filter(t=>!t.estimate&&Number.isFinite(t.x)&&Number.isFinite(t.y)&&
       Number.isFinite(t.confidence)&&t.confidence>=.30&&boardImpactRegion(t.x,t.y)!=='outside');
-    const newPoints=points.filter(t=>known.every(k=>Math.hypot(k.x-t.x,k.y-t.y)>=14500));
-    const oldPoints=points.filter(t=>!newPoints.includes(t));
-    const valid=points.length>count&&points.length<=3&&oldPoints.length===count&&
-      newPoints.every(t=>t.confidence>=.85)&&
+    const oldPoints=points.filter(t=>known.some(k=>Math.hypot(k.x-t.x,k.y-t.y)<14500));
+    // Real-photo replay exposed a persistent false third point at .84-.86.
+    // It must neither count as a new throw nor veto a strong separate point.
+    // The ordinary physical-evidence path retains its lower threshold.
+    const newPoints=points.filter(t=>t.confidence>=.90&&
+      known.every(k=>Math.hypot(k.x-t.x,k.y-t.y)>=14500));
+    const strongSet=[...oldPoints,...newPoints];
+    const valid=newPoints.length>0&&strongSet.length<=3&&oldPoints.length===count&&
       sameTipSet(oldPoints,known.map(k=>({...k,confidence:1})))&&
-      points.every((t,i)=>points.every((u,j)=>i===j||Math.hypot(t.x-u.x,t.y-u.y)>=14500));
+      strongSet.every((t,i)=>strongSet.every((u,j)=>i===j||Math.hypot(t.x-u.x,t.y-u.y)>=14500));
     if(!valid){this.set=[];this.hits=0;this.started=0;this.lastAt=now;return null;}
-    if(!this.hits||now-this.lastAt>2200||!sameTipSet(this.set,points)){
+    if(!this.hits||now-this.lastAt>2200||!sameTipSet(this.set,strongSet)){
       this.started=now;this.hits=1;
     }else this.hits++;
-    this.lastAt=now;this.set=points.map(t=>({...t}));
+    this.lastAt=now;this.set=strongSet.map(t=>({...t}));
     if(this.hits<3||now-this.started<650)return null;
     return [...newPoints].sort((a,b)=>b.confidence-a.confidence)[0]??null;
   }
@@ -587,7 +591,7 @@ export class DartArrivalPermit {
   recoverConfirmedModel(key:string,count:number,now:number,photo:TemporalFrame|null,
     candidate:BoardTip):boolean{
     this.acknowledge(key,count);
-    if(!key||count<0||count>=3||!photo||candidate.estimate||candidate.confidence<.85||
+    if(!key||count<0||count>=3||!photo||candidate.estimate||candidate.confidence<.90||
        boardImpactRegion(candidate.x,candidate.y)==='outside'||this.claimed||this.began||
        this.queued.length||this.queuedHead||now<this.blockedUntil)return false;
     if(this.permitAt&&!this.available(key,count,now))return false;
