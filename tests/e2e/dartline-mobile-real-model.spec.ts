@@ -13,7 +13,7 @@ const normalScenes={
   three:fileURLToPath(new URL('../media/dartline-sequence-3.jpg',import.meta.url)),
 };
 test.setTimeout(240_000);
-for(const mode of ['normal','dark','rapid'] as const){
+for(const mode of ['normal','dark','rapid','noimpact'] as const){
  const scenes=mode!=='dark'?normalScenes:{
   empty:fileURLToPath(new URL('../media/dartline-dark-0.jpg',import.meta.url)),
   one:fileURLToPath(new URL('../media/dartline-dark-1.jpg',import.meta.url)),
@@ -69,6 +69,33 @@ for(const mode of ['normal','dark','rapid'] as const){
    },name);
    const slots=hud.locator('.dartline-hud-dart strong');
    const score=hud.locator('.dartline-hud-primary strong');
+   if(mode==='noimpact'){
+     // Deliberately reproduce the real iPhone diagnostic: the model sees
+     // the camera at full inference resolution, but the 256px physical
+     // evidence sampler supplies no new pixels. Do not inject model tips
+     // or scores; the real model and socket/server must fill the slots.
+     await frame.evaluate(()=>{
+       const original=CanvasRenderingContext2D.prototype.getImageData;
+       let frozen:ImageData|null=null;
+       CanvasRenderingContext2D.prototype.getImageData=function(sx,sy,sw,sh,settings?){
+         const image=original.call(this,sx,sy,sw,sh,settings);
+         if(sw!==256||sh!==256||this.canvas.width!==256||this.canvas.height!==256)return image;
+         if(!frozen)frozen=new ImageData(new Uint8ClampedArray(image.data),256,256);
+         return new ImageData(new Uint8ClampedArray(frozen.data),256,256);
+       };
+     });
+     await page.waitForTimeout(1000);
+     await scene('one');
+     await expect(slots).toHaveText(['S20','—','—'],{timeout:15000});
+     await expect(diagnostics).toContainText('Confirmed model recovery:',{timeout:10000});
+     await scene('two');
+     await expect(slots).toHaveText(['S20','T20','—'],{timeout:15000});
+     await page.waitForTimeout(4500);
+     await expect(slots).toHaveText(['S20','T20','—']);
+     expect(errors).toEqual([]);
+     console.log('NO_IMPACT_REAL_MODEL_SCORES_PASSED');
+     return;
+   }
    if(mode==='normal'){
      // Validate UI behavior separately from neural model accuracy.
      // Inject candidate alternatives for this empty, current slot.
