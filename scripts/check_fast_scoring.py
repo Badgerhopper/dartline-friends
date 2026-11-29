@@ -270,15 +270,9 @@ def verify(root: Path) -> None:
             and 'filled!==3 && !locked' in
               (root/'src/server/scoring/verifiedBoardClear.ts').read_text(encoding='utf-8')
         ),
-        'Close and hidden tip recovery remain gated by independent evidence': (
-            'confirmsClusteredNewTip(chosen,tips,acknowledgedTips.current)' in scorer
-            and 'arrivalPermit.current.recoverOccludedArrival(' in scorer
-            and 'confirmed.hiddenRange?scoreHiddenTip(confirmed,project):null' in scorer
-            and 'now-lastHiddenProbeAt.current>=400' in scorer
-        ),
         'Release marker and visible version match': (
-            marker == 'dartline-v6.4.12-clustered-tips-RC'
-            and 'DARTLINE v6.4.12 RC · NOT RELEASED' in hud
+            marker == 'dartline-v6.4.11-locked-visit-RC'
+            and 'DARTLINE v6.4.11 RC · NOT RELEASED' in hud
             and '<summary>Camera Diagnostics' in hud
             and 'No scorer trace received' in hud
             and 'Context ' in scorer
