@@ -610,3 +610,17 @@ describe('higher-resolution local evidence for weak but real detections',()=>{
     for(let i=0;i<4;i++)expect(recovery.observe('v',1,2000+i*300,{},b,project,[other],[d],false)).toBeNull();
   });
 });
+
+it('undo retains the acknowledged physical scene and rejects stale pending checkpoints',()=>{
+  const gate=new ScoringSceneGate(),empty=board(),occupied=board(),later=board();
+  shaft(occupied);shaft(later);shaft(later,80,150);
+  gate.prime('v',empty);
+  expect(gate.allow('v',0,[tip(500000)],occupied,1000,true)).toBe(true);
+  expect(gate.acknowledge('v',1)).toBe(occupied);
+  expect(gate.allow('v',1,[tip(650000)],later,2000,true)).toBe(true);
+  gate.acknowledge('v',0);
+  expect(gate.acceptedPhoto).toBe(occupied);
+  expect(gate.hasPendingReport(2200)).toBe(false);
+  expect(gate.allow('v',0,[tip(650000)],later,2300,true)).toBe(true);
+  expect(gate.acknowledge('v',1)).toBe(later);
+});

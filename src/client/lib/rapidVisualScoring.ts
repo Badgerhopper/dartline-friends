@@ -153,7 +153,13 @@ export class ScoringSceneGate {
   setRegion(region:Uint8Array|null):void {this.region=region;}
   reset():void {this.key='';this.count=0;this.accepted=null;this.pending=null;this.corroboration=null;}
   acknowledge(key:string,count:number):TemporalFrame|null {
-    if(key!==this.key||count<this.count){this.reset();this.key=key;this.count=count;return null;}
+    if(key!==this.key){this.reset();this.key=key;this.count=count;return null;}
+    if(count<this.count){
+      // Undo changes the scoreboard, not the camera scene. Preserve the
+      // most recent acknowledged board image so the next real throw can
+      // still obtain local foreground evidence. Discard unacknowledged work.
+      this.count=count;this.pending=null;this.corroboration=null;return null;
+    }
     if(count>this.count){
       // A manual score or an unmatched acknowledgement cannot give the
       // physical fallback permission to reuse a pre-score image.
@@ -451,9 +457,14 @@ export class DetailedArrivalRecovery {
     this.lastFrame=null;this.lastAt=0;this.tracks=[];
   }
   acknowledge(key:string,count:number,low:TemporalFrame|null):void{
-    if(key!==this.key||count<this.count){
+    if(key!==this.key){
       this.key=key;this.count=count;this.accepted=count===0?this.empty:null;
       this.pending=null;this.lastFrame=null;this.lastAt=0;this.tracks=[];return;
+    }
+    if(count<this.count){
+      // Keep the current occupied reference after a false extra score
+      // is undone; restoring the empty image would re-count old darts.
+      this.count=count;this.pending=null;this.lastFrame=null;this.lastAt=0;this.tracks=[];return;
     }
     if(count!==this.count){
       this.accepted=this.pending&&this.pending.key===key&&this.pending.count===this.count&&

@@ -294,9 +294,17 @@ def verify(root: Path) -> None:
             and 'arrivalPermit.current.recoverDetailedModel(' in scorer
             and 'chosen=tryDetail()' in scorer
         ),
+        'Shared undo reconciles tracker and retains physical evidence': (
+            'Undo: retained physical scene' in scorer
+            and 'undoSlot.current?.key===ctx.key' in scorer
+            and 'for(const recorded of outcome.match.currentVisit!.darts)' in
+              (root/'src/server/scoring/session.ts').read_text(encoding='utf-8')
+            and '||this.tracker.count!==expectedCount' not in
+              (root/'src/server/scoring/session.ts').read_text(encoding='utf-8')
+        ),
         'Release marker and visible version match': (
-            marker == 'dartline-v6.4.15-detailed-evidence-RC'
-            and 'DARTLINE v6.4.15 RC · NOT RELEASED' in hud
+            marker == 'dartline-v6.4.16-shared-undo-RC'
+            and 'DARTLINE v6.4.16 RC · NOT RELEASED' in hud
             and '<summary>Camera Diagnostics' in hud
             and 'No scorer trace received' in hud
             and 'Context ' in scorer
