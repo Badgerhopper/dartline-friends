@@ -13,7 +13,7 @@ const normalScenes={
   three:fileURLToPath(new URL('../media/dartline-sequence-3.jpg',import.meta.url)),
 };
 test.setTimeout(240_000);
-for(const mode of ['normal','dark','rapid','noimpact'] as const){
+for(const mode of ['normal','dark','rapid','noimpact','detail'] as const){
  const scenes=mode!=='dark'?normalScenes:{
   empty:fileURLToPath(new URL('../media/dartline-dark-0.jpg',import.meta.url)),
   one:fileURLToPath(new URL('../media/dartline-dark-1.jpg',import.meta.url)),
@@ -69,31 +69,34 @@ for(const mode of ['normal','dark','rapid','noimpact'] as const){
    },name);
    const slots=hud.locator('.dartline-hud-dart strong');
    const score=hud.locator('.dartline-hud-primary strong');
-   if(mode==='noimpact'){
+   if(mode==='noimpact'||mode==='detail'){
      // Deliberately reproduce the real iPhone diagnostic: the model sees
      // the camera at full inference resolution, but the 256px physical
      // evidence sampler supplies no new pixels. Do not inject model tips
      // or scores; the real model and socket/server must fill the slots.
-     await frame.evaluate(()=>{
+     await frame.evaluate(freezeDetail=>{
        const original=CanvasRenderingContext2D.prototype.getImageData;
-       let frozen:ImageData|null=null;
+       const frozen=new Map<string,ImageData>();
        CanvasRenderingContext2D.prototype.getImageData=function(sx,sy,sw,sh,settings?){
          const image=original.call(this,sx,sy,sw,sh,settings);
-         if(sw!==256||sh!==256||this.canvas.width!==256||this.canvas.height!==256)return image;
-         if(!frozen)frozen=new ImageData(new Uint8ClampedArray(image.data),256,256);
-         return new ImageData(new Uint8ClampedArray(frozen.data),256,256);
+         const low=sw===256&&sh===256&&this.canvas.width===256&&this.canvas.height===256;
+         const detailed=freezeDetail&&this.canvas.dataset.dartlineDetail==='1'&&sw===512&&sh===512;
+         if(!low&&!detailed)return image;
+         const key=low?'low':'detail';
+         if(!frozen.has(key))frozen.set(key,new ImageData(new Uint8ClampedArray(image.data),sw,sh));
+         return new ImageData(new Uint8ClampedArray(frozen.get(key)!.data),sw,sh);
        };
-     });
-     await page.waitForTimeout(1000);
+     },mode==='noimpact');
+     await page.waitForTimeout(1500);
      await scene('one');
      await expect(slots).toHaveText(['S20','—','—'],{timeout:15000});
-     await expect(diagnostics).toContainText('Confirmed model recovery:',{timeout:10000});
+     await expect(diagnostics).toContainText(mode==='detail'?'Detailed model recovery:':'Confirmed model recovery:',{timeout:10000});
      await scene('two');
      await expect(slots).toHaveText(['S20','T20','—'],{timeout:15000});
      await page.waitForTimeout(4500);
      await expect(slots).toHaveText(['S20','T20','—']);
      expect(errors).toEqual([]);
-     console.log('NO_IMPACT_REAL_MODEL_SCORES_PASSED');
+     console.log(mode==='detail'?'DETAILED_EVIDENCE_REAL_MODEL_SCORES_PASSED':'NO_IMPACT_REAL_MODEL_SCORES_PASSED');
      return;
    }
    if(mode==='normal'){

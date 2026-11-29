@@ -1657,12 +1657,105 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
     source=source.replace('        difficultProbe.current.reset();',
       '        difficultProbe.current.reset();\n        modelRecovery.current.reset();')
     scorer.write_text(source,encoding='utf-8')
+    # Independent scoring evidence at the model's finer spatial scale.
+    # Keep the proven 256px camera sampler and takeout logic unchanged.
+    patch(runtime,
+      '  photoCapturedAt?:number;\n  shadowRescue?:boolean;',
+      '  photoCapturedAt?:number;\n  detailPhoto?:TemporalFrame|null;\n  shadowRescue?:boolean;')
+    patch(runtime,
+      '  let evidenceCanvas:HTMLCanvasElement|null=null;',
+      '  let evidenceCanvas:HTMLCanvasElement|null=null;\n  let detailCanvas:HTMLCanvasElement|null=null;')
+    patch(runtime,
+      '      let temporalPhoto:TemporalFrame|null=null;',
+      '      let temporalPhoto:TemporalFrame|null=null;\n      let detailPhoto:TemporalFrame|null=null;')
+    patch(runtime,
+      '        temporalPhoto=readTemporalCamera(video,evidenceCanvas);',
+      """        temporalPhoto=readTemporalCamera(video,evidenceCanvas);
+        if(!retrieving){
+          if(!detailCanvas){
+            detailCanvas=document.createElement('canvas');
+            detailCanvas.dataset.dartlineDetail='1';
+          }
+          detailPhoto=readTemporalCamera(video,detailCanvas,512);
+        }""")
+    patch(runtime,
+      '        photoCapturedAt,\n        shadowRescue:enhanced,',
+      '        photoCapturedAt,\n        detailPhoto,\n        shadowRescue:enhanced,')
+    source=scorer.read_text(encoding='utf-8')
+    scorer.write_text("import { DetailedArrivalRecovery, boardImageChangedFraction } from '../../lib/rapidVisualScoring';\n"+source,encoding='utf-8')
+    patch(scorer,
+      '  const modelRecovery=useRef(new ConfirmedModelRecovery());',
+      '  const modelRecovery=useRef(new ConfirmedModelRecovery());\n  const detailRecovery=useRef(new DetailedArrivalRecovery());')
+    patch(scorer,
+      '        sceneGate.current.setRegion(null);',
+      '        sceneGate.current.setRegion(null);\n        detailRecovery.current.reset();')
+    patch(scorer,
+      '      const acknowledgedPhoto=sceneGate.current.acknowledge(msg.key,msg.dartsRecorded);',
+      '      const acknowledgedPhoto=sceneGate.current.acknowledge(msg.key,msg.dartsRecorded);\n      detailRecovery.current.acknowledge(msg.key,msg.dartsRecorded,acknowledgedPhoto);')
+    patch(scorer,
+      '    let modelCandidate:BoardTip|null=null;',
+      '    let modelCandidate:BoardTip|null=null;\n    let detailCandidate:BoardTip|null=null;\n    let detailProject:((t:BoardTip)=>readonly number[]|null)|null=null;')
+    patch(scorer,
+      '      const shadow=frame.shadowRescue===true;',
+      """      const shadow=frame.shadowRescue===true;
+      const detailInverse=invertMatrix3x3(observed.homography);
+      if(detailInverse){
+        const lens=sliderValueToLensK1(runtime.lensCalibration);
+        detailProject=t=>boardToNormalized([t.x,t.y],detailInverse,lens);
+        const empty=visualBoardReturn.current.emptyReference;
+        const low=frame.temporalPhoto??null;
+        const emptyVerified=Boolean(!shadow && current.length===0 && empty && low &&
+          boardImageChangedFraction(empty,low,visualBoardReturn.current.regionMask)<.008);
+        if(!visitContext.current.locked)
+          detailCandidate=detailRecovery.current.observe(visitContext.current.key,
+            visitContext.current.dartsRecorded,now,frame,frame.detailPhoto??null,
+            detailProject,current,acknowledgedTips.current,emptyVerified);
+      }""")
+    patch(scorer,
+      '      if(!tips.length && modelCandidate)tips=[modelCandidate];',
+      '      if(!tips.length && (detailCandidate||modelCandidate))tips=[(detailCandidate??modelCandidate)!];')
+    patch(scorer,
+      '      const tryModel=()=>!estimated && !ctx.locked && modelCandidate &&',
+      """      const tryDetail=()=>!estimated && !ctx.locked && detailCandidate &&
+        arrivalPermit.current.recoverDetailedModel(ctx.key,ctx.dartsRecorded,when,photo,detailCandidate)?
+        detailCandidate:null;
+      const tryModel=()=>!estimated && !ctx.locked && modelCandidate &&""")
+    patch(scorer,
+      """      if(!chosen){
+        chosen=tryModel();
+        if(chosen)trace('Confirmed model recovery: '""",
+      """      if(!chosen){
+        chosen=tryDetail();
+        if(chosen)trace('Detailed model recovery: '+scoreFromBoardCoords(chosen.x,chosen.y).label);
+      }
+      if(!chosen){
+        chosen=tryModel();
+        if(chosen)trace('Confirmed model recovery: '""")
+    patch(scorer,
+      '          const fallback=close??tryModel();',
+      '          const detailed=close?null:tryDetail();\n          const fallback=close??detailed??tryModel();')
+    patch(scorer,
+      "          if(!close)trace('Confirmed model recovery: '+scoreFromBoardCoords(chosen.x,chosen.y).label);",
+      "          if(detailed)trace('Detailed model recovery: '+scoreFromBoardCoords(chosen.x,chosen.y).label);\n          else if(!close)trace('Confirmed model recovery: '+scoreFromBoardCoords(chosen.x,chosen.y).label);")
+    # A detail-supported point can be below the ordinary .50 confidence
+    # requirement only when its own independently confirmed local pixels
+    # are present. Do not relax the ordinary weak-candidate gate.
+    patch(scorer,
+      '      const local=hasLocal(chosen);',
+      '      const local=hasLocal(chosen) || chosen===detailCandidate;')
+    patch(scorer,
+      """      if(!estimated){
+        if(inverse && runtime && !pendingCalibration.current &&""",
+      """      if(!estimated){
+        if(photo && frame?.detailPhoto && detailProject)
+          detailRecovery.current.notePending(ctx.key,ctx.dartsRecorded,frame.detailPhoto,detailProject,photo);
+        if(inverse && runtime && !pendingCalibration.current &&""")
     # Keep the visible release identifier synchronized with the build.
     for target in (scorer,hud):
         source=target.read_text(encoding='utf-8')
-        target.write_text(source.replace('v6.4.9','v6.4.14'),encoding='utf-8')
+        target.write_text(source.replace('v6.4.9','v6.4.15'),encoding='utf-8')
     (root/'src/client/public/dartline-build.txt').write_text(
-      'dartline-v6.4.14-confirmed-model-RC\n',
+      'dartline-v6.4.15-detailed-evidence-RC\n',
       encoding='utf-8')
     print('DartLine v6 DRAFT physical board-only MISS recognition enabled')
 

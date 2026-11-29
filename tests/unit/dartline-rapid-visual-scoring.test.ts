@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {boardImageChangedFraction,sameTipSet,VisualScoringDeduper,
-  RapidVisualRecovery,ScoringSceneGate,DartArrivalPermit,ConfirmedModelRecovery,DifficultDartProbe,separateCloseTip,arrivalTipSupport,localTipArrival,VISUAL_DUPLICATE_RETRY_MS} from '../../src/client/lib/rapidVisualScoring';
+  RapidVisualRecovery,ScoringSceneGate,DartArrivalPermit,ConfirmedModelRecovery,DetailedArrivalRecovery,detailedTipEvidence,DifficultDartProbe,separateCloseTip,arrivalTipSupport,localTipArrival,VISUAL_DUPLICATE_RETRY_MS} from '../../src/client/lib/rapidVisualScoring';
 import {IdleTipRecovery, IDLE_RECOVERY_MIN_SEPARATION_MS} from '../../src/client/lib/idleTipRecovery';
 import type {TemporalFrame} from '../../src/client/lib/temporalDartEvidence';
 import type {BoardTip} from '../../src/shared/vision/types';
@@ -556,4 +556,57 @@ it('does not let a repeated .84-.86 false third tip block or duplicate a .99 rea
   expect(r.observe('v',1,1800,{},[old,real,phantom],[old],true)).toEqual(real);
   for(let i=0;i<6;i++)
     expect(r.observe('v',2,2200+i*400,{},[old,real,phantom],[old,real],true)).toBeNull();
+});
+
+describe('higher-resolution local evidence for weak but real detections',()=>{
+  const S=512;
+  function fine(value=37):TemporalFrame{
+    const data=new Uint8Array(S*S*4);
+    for(let i=0;i<S*S;i++){data[4*i]=data[4*i+1]=data[4*i+2]=value;data[4*i+3]=255;}
+    return {width:S,height:S,data};
+  }
+  function thin(photo:TemporalFrame,x=255,y=255){
+    for(let j=0;j<20;j++)for(let k=0;k<2;k++){
+      const i=4*((y+k)*S+x+j);
+      photo.data[i]=photo.data[i+1]=photo.data[i+2]=55;
+    }
+  }
+  it('detects a thin low-contrast shaft but rejects identical frames and uniform exposure changes',()=>{
+    const a=fine(),b=fine();thin(b);
+    expect(detailedTipEvidence(a,b,[.5,.5],[.5,.5])).toBe(true);
+    expect(detailedTipEvidence(b,b,[.5,.5],[.5,.5])).toBe(false);
+    expect(detailedTipEvidence(a,fine(55),[.5,.5],[.5,.5])).toBe(false);
+    expect(detailedTipEvidence(a,b,[.25,.25],[.25,.25])).toBe(false);
+    expect(detailedTipEvidence(board(),board(),[.5,.5],[.5,.5])).toBe(false);
+  });
+  it('compares a corresponding point at distinct calibrated camera poses',()=>{
+    const a=fine(),b=fine();thin(a);thin(b,265,262);
+    expect(detailedTipEvidence(a,b,[255/511,255/511],[265/511,262/511])).toBe(false);
+    const empty=fine();expect(detailedTipEvidence(empty,b,[255/511,255/511],[265/511,262/511])).toBe(true);
+  });
+  it('scores a moderate candidate after repeated local support, even when an unrelated phantom is present',()=>{
+    const a=fine(),b=fine();thin(b);
+    const recovery=new DetailedArrivalRecovery(),permit=new DartArrivalPermit(),low=board();
+    const dart={...tip(500000),confidence:.73},phantom={...tip(700000),confidence:.89};
+    const project=(p:BoardTip)=>p.x===dart.x?[.5,.5]:[.75,.75];
+    expect(recovery.observe('v',0,1000,{},a,project,[],[],true)).toBeNull();
+    const first={};
+    expect(recovery.observe('v',0,1400,first,b,project,[phantom,dart],[],false)).toBeNull();
+    expect(recovery.observe('v',0,1600,first,b,project,[phantom,dart],[],false)).toBeNull();
+    const candidate=recovery.observe('v',0,1700,{},b,project,[phantom,dart],[],false);
+    expect(candidate).toEqual(dart);
+    expect(permit.recoverDetailedModel('v',0,1700,low,candidate!)).toBe(true);
+    expect(permit.reserve('v',0,1700,candidate!)).toBe(true);
+    recovery.notePending('v',0,b,project,low);
+    permit.acknowledge('v',1);recovery.acknowledge('v',1,low);
+    for(let i=0;i<5;i++)expect(recovery.observe('v',1,2100+i*300,{},b,project,[dart,phantom],[dart],false)).toBeNull();
+  });
+  it('never upgrades a missed or manually edited acknowledgment to an occupied reference',()=>{
+    const recovery=new DetailedArrivalRecovery(),a=fine(),b=fine();thin(b);
+    const d={...tip(500000),confidence:.70},other={...tip(700000),confidence:.72},project=()=>[.5,.5];
+    recovery.observe('v',0,1000,{},a,project,[],[],true);
+    recovery.notePending('v',0,b,project,board());
+    recovery.acknowledge('v',1,null);
+    for(let i=0;i<4;i++)expect(recovery.observe('v',1,2000+i*300,{},b,project,[other],[d],false)).toBeNull();
+  });
 });

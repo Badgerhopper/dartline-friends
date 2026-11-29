@@ -355,19 +355,19 @@ export class TemporalDartTracker {
   }
 }
 export function readTemporalCamera(
-  video:HTMLVideoElement|null, canvas:HTMLCanvasElement
+  video:HTMLVideoElement|null, canvas:HTMLCanvasElement,size=TEMPORAL_SIZE
 ):TemporalFrame|null {
   if(!video||video.readyState<2||!video.videoWidth||!video.videoHeight)return null;
-  if(canvas.width!==TEMPORAL_SIZE)canvas.width=TEMPORAL_SIZE;
-  if(canvas.height!==TEMPORAL_SIZE)canvas.height=TEMPORAL_SIZE;
+  if(canvas.width!==size)canvas.width=size;
+  if(canvas.height!==size)canvas.height=size;
   const ctx=canvas.getContext('2d',{willReadFrequently:true});
   if(!ctx)return null;
   try{
     const side=Math.min(video.videoWidth,video.videoHeight);
     ctx.drawImage(video,(video.videoWidth-side)/2,
-      (video.videoHeight-side)/2,side,side,0,0,TEMPORAL_SIZE,TEMPORAL_SIZE);
-    return {width:TEMPORAL_SIZE,height:TEMPORAL_SIZE,
-      data:new Uint8Array(ctx.getImageData(0,0,TEMPORAL_SIZE,TEMPORAL_SIZE).data)};
+      (video.videoHeight-side)/2,side,side,0,0,size,size);
+    return {width:size,height:size,
+      data:new Uint8Array(ctx.getImageData(0,0,size,size).data)};
   }catch{return null;}
 }
 
