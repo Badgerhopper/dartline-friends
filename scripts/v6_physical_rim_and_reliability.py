@@ -1750,12 +1750,65 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
         if(photo && frame?.detailPhoto && detailProject)
           detailRecovery.current.notePending(ctx.key,ctx.dartsRecorded,frame.detailPhoto,detailProject,photo);
         if(inverse && runtime && !pendingCalibration.current &&""")
+    # Shared game-mode scoring: Undo changes the authoritative dart count
+    # inside the SAME visit. Upstream syncVisit only tracks visit boundaries.
+    # Reconcile the single-camera mirror AFTER validating the actual visit,
+    # never reject all future darts because its old count is one too high.
+    patch(session,
+      '       ||this.tracker.count!==expectedCount||match.currentVisit?.locked)return false;',
+      '       ||match.currentVisit?.locked)return false;')
+    patch(session,
+      """    this.tracker.rememberEstimate(deviceId,tip);
+    this.verifiedClear.reset();""",
+      """    // This guarded one-camera route bypasses tracker.ingest. Rebuild
+    // its mirror from the committed match, including manual edits/undo.
+    this.tracker.reset();
+    for(const recorded of outcome.match.currentVisit!.darts)
+      this.tracker.rememberEstimate(deviceId,{
+        x:recorded.x,y:recorded.y,confidence:recorded.detection?.winningConfidence??1
+      });
+    this.verifiedClear.reset();""")
+    patch(scorer,
+      '  const dartCountBoundaryAt=useRef(0);',
+      '  const dartCountBoundaryAt=useRef(0);\n  const undoSlot=useRef<{key:string;count:number}|null>(null);')
+    patch(scorer,
+      '      arrivalPermit.current.acknowledge(msg.key,msg.dartsRecorded);',
+      """      if(old.key!==msg.key || old.dartsRecorded!==msg.dartsRecorded){
+        undoSlot.current=old.key===msg.key && msg.dartsRecorded<old.dartsRecorded
+          ?{key:msg.key,count:msg.dartsRecorded}:null;
+      }
+      if(undoSlot.current && old.dartsRecorded>msg.dartsRecorded){
+        confirmedModel.current.reset();
+        confirmedModelFrame.current=null;
+        modelRecovery.current.reset();
+        persistentArrival.current.reset();
+        hiddenShaftEvidence.current.reset();
+        difficultProbe.current.reset();
+        deferredEstimate.current=null;
+        pendingCalibration.current=null;
+        photoTakeoutConfirm.current.reset();
+        fastBoardClear.current.reset();
+        pendingRemovalWitness.current.reset();
+        takeoutScene.current.reset();
+        const reference=sceneGate.current.acceptedPhoto;
+        temporalDartTracker.current.reset();
+        if(reference)temporalDartTracker.current.prime(reference,msg.dartsRecorded);
+        trace('Undo: retained physical scene; cleared stale score and retrieval evidence');
+      }
+      arrivalPermit.current.acknowledge(msg.key,msg.dartsRecorded);""")
+    # A stationary undone phantom must not immediately score again from
+    # model confidence alone. Require fresh physical evidence for that
+    # reopened slot; later slots and subsequent visits resume normally.
+    patch(scorer,
+      '      const tryModel=()=>!estimated && !ctx.locked && modelCandidate &&',
+      """      const tryModel=()=>!estimated && !ctx.locked && modelCandidate &&
+        !(undoSlot.current?.key===ctx.key && undoSlot.current.count===ctx.dartsRecorded) &&""")
     # Keep the visible release identifier synchronized with the build.
     for target in (scorer,hud):
         source=target.read_text(encoding='utf-8')
-        target.write_text(source.replace('v6.4.9','v6.4.15'),encoding='utf-8')
+        target.write_text(source.replace('v6.4.9','v6.4.16'),encoding='utf-8')
     (root/'src/client/public/dartline-build.txt').write_text(
-      'dartline-v6.4.15-detailed-evidence-RC\n',
+      'dartline-v6.4.16-shared-undo-RC\n',
       encoding='utf-8')
     print('DartLine v6 DRAFT physical board-only MISS recognition enabled')
 
