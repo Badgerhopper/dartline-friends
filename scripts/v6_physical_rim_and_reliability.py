@@ -1514,79 +1514,12 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
     patch(scorer,
       'Date.now()-lastRawCandidateAt.current<1400);',
       'Date.now()-lastRawCandidateAt.current<1400 && recoveryStats.current.completed%5!==4);')
-    # Preserve the normal successful scoring path. The narrower close-tip
-    # allowance is only granted when all prior tips AND the extra tip were
-    # independently resolved by the neural model.
-    source=scorer.read_text(encoding='utf-8')
-    scorer.write_text(
-      "import { confirmsClusteredNewTip } from '../../lib/rapidVisualScoring';\n"+
-      "import { scoreHiddenTip } from '../../lib/physicalBoardImpact';\n"+source,
-      encoding='utf-8')
-    patch(scorer,
-      '          t=>boardToNormalized([t.x,t.y],inverse,sliderValueToLensK1(runtime.lensCalibration)),.30));',
-      """          t=>boardToNormalized([t.x,t.y],inverse,sliderValueToLensK1(runtime.lensCalibration)),.30,
-          confirmsClusteredNewTip(tip,tips,acknowledgedTips.current)?14500:30000));""")
-    patch(scorer,
-      '            t=>boardToNormalized([t.x,t.y],inverse,sliderValueToLensK1(runtime.lensCalibration)),true));',
-      """            t=>boardToNormalized([t.x,t.y],inverse,sliderValueToLensK1(runtime.lensCalibration)),true,
-            confirmsClusteredNewTip(chosen,tips,acknowledgedTips.current)));""")
-    # The old hidden-shaft fallback only ran AFTER the motion sampler
-    # had registered an impact. On a tight group the small exposed shaft
-    # can be visible for seconds without ever triggering that prerequisite.
-    patch(scorer,
-      '  const lastRawCandidateAt=useRef(0);',
-      '  const lastRawCandidateAt=useRef(0);\n  const lastHiddenProbeAt=useRef(0);')
-    patch(scorer,
-      '        lastRawCandidateAt.current=0;',
-      '        lastRawCandidateAt.current=0;\n        lastHiddenProbeAt.current=0;')
-    patch(scorer,
-      """      if(decodedFrameId!==null && locatedVideoSource.current===stream &&
-         lastLocatedAt.current>0 && now-lastLocatedAt.current<=12000 &&
-         arrivalPermit.current.available(ctx.key,ctx.dartsRecorded,now) &&
-         !sceneGate.current.hasPendingReport(now) && !arrivalPermit.current.needsEventSupport){
-        const confirmed=persistentArrival.current.observe""",
-      """      const impactReady=arrivalPermit.current.available(ctx.key,ctx.dartsRecorded,now);
-      const hiddenProbe=!impactReady && ctx.dartsRecorded>0 &&
-        acknowledgedTips.current.length===ctx.dartsRecorded &&
-        arrivalPermit.current.bufferedCount===0 &&
-        now-dartCountBoundaryAt.current>=900 && now-lastHiddenProbeAt.current>=400 &&
-        now-lastRawCandidateAt.current>=900;
-      if(decodedFrameId!==null && locatedVideoSource.current===stream &&
-         lastLocatedAt.current>0 && now-lastLocatedAt.current<=12000 &&
-         (impactReady||hiddenProbe) &&
-         !sceneGate.current.hasPendingReport(now) && !arrivalPermit.current.needsEventSupport){
-        if(hiddenProbe)lastHiddenProbeAt.current=now;
-        const confirmed=persistentArrival.current.observe""")
-    patch(scorer,
-      """        if(confirmed && !sceneGate.current.hasPendingReport(now) &&
-           arrivalPermit.current.available(ctx.key,ctx.dartsRecorded,now) &&
-           arrivalPermit.current.age(now)>=1200 && arrivalPermit.current.hasPersistentForeground && !arrivalPermit.current.pending && !arrivalPermit.current.needsEventSupport){
-          const hit=scorePhysicalDart(confirmed,project);""",
-      """        if(confirmed && !sceneGate.current.hasPendingReport(now) &&
-           !arrivalPermit.current.pending && !arrivalPermit.current.needsEventSupport &&
-           ((impactReady && arrivalPermit.current.age(now)>=1200 && arrivalPermit.current.hasPersistentForeground) ||
-            (hiddenProbe && confirmed.hiddenRange))){
-          const bounded=confirmed.hiddenRange?scoreHiddenTip(confirmed,project):null;
-          const hit=scorePhysicalDart(confirmed,project);
-          if(!impactReady){
-            // Without a sampled impact, use only a bounded hidden interval.
-            // A wire-crossing estimate remains available as a manual choice.
-            if(!bounded || !arrivalPermit.current.recoverOccludedArrival(ctx.key,ctx.dartsRecorded,
-              now,sceneGate.current.acceptedPhoto,image,confirmed)){
-              if(hit && window.parent!==window)
-                window.parent.postMessage({type:'dartline:temporal-guess',visitKey:ctx.key,
-                  slot:ctx.dartsRecorded,x:hit.x,y:hit.y,label:hit.label,
-                  confidence:confirmed.confidence,obscured:true},window.location.origin);
-              return;
-            }
-            trace('Recovered hidden tip from stable new shaft without motion trigger');
-          }""")
     # Keep the visible release identifier synchronized with the build.
     for target in (scorer,hud):
         source=target.read_text(encoding='utf-8')
-        target.write_text(source.replace('v6.4.9','v6.4.12'),encoding='utf-8')
+        target.write_text(source.replace('v6.4.9','v6.4.11'),encoding='utf-8')
     (root/'src/client/public/dartline-build.txt').write_text(
-      'dartline-v6.4.12-clustered-tips-RC\n',
+      'dartline-v6.4.11-locked-visit-RC\n',
       encoding='utf-8')
     print('DartLine v6 DRAFT physical board-only MISS recognition enabled')
 
