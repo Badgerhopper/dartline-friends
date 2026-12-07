@@ -1803,6 +1803,12 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
       '      const tryModel=()=>!estimated && !ctx.locked && modelCandidate &&',
       """      const tryModel=()=>!estimated && !ctx.locked && modelCandidate &&
         !(undoSlot.current?.key===ctx.key && undoSlot.current.count===ctx.dartsRecorded) &&""")
+    # Include the game in copied diagnostics so mode/visit problems can be
+    # distinguished from physical-camera recognition failures.
+    source=hud.read_text(encoding='utf-8')
+    source=source.replace("'HUD v6.4.9 | local turn '+ownsVisit",
+      "'HUD v6.4.9 | game '+match.settings.mode+' | local turn '+ownsVisit")
+    hud.write_text(source,encoding='utf-8')
     # Keep the visible release identifier synchronized with the build.
     for target in (scorer,hud):
         source=target.read_text(encoding='utf-8')
