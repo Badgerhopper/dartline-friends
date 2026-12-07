@@ -13,8 +13,9 @@ const normalScenes={
   three:fileURLToPath(new URL('../media/dartline-sequence-3.jpg',import.meta.url)),
 };
 test.setTimeout(240_000);
-for(const mode of ['normal','dark','rapid','noimpact','detail'] as const){
- const scenes=mode!=='dark'?normalScenes:{
+for(const mode of ['normal','dark','rapid','noimpact','detail','cricket','cricket-dark'] as const){
+ const cricketMode=mode==='cricket'||mode==='cricket-dark';
+ const scenes=mode!=='dark'&&mode!=='cricket-dark'?normalScenes:{
   empty:fileURLToPath(new URL('../media/dartline-dark-0.jpg',import.meta.url)),
   one:fileURLToPath(new URL('../media/dartline-dark-1.jpg',import.meta.url)),
   two:fileURLToPath(new URL('../media/dartline-dark-2.jpg',import.meta.url)),
@@ -51,7 +52,12 @@ for(const mode of ['normal','dark','rapid','noimpact','detail'] as const){
    await page.getByText('Local Match',{exact:true}).click();
    await page.getByRole('textbox',{name:'New player',exact:true}).fill('Replay');
    await page.getByRole('button',{name:'Add',exact:true}).click();
-   await page.getByLabel('Starting Score').selectOption('701');
+   if(cricketMode){
+     await page.getByLabel('Game',{exact:true}).selectOption('cricket');
+     await page.getByRole('textbox',{name:'New player',exact:true}).fill('Replay Two');
+     await page.getByRole('button',{name:'Add',exact:true}).click();
+     await expect(page.getByLabel('Scoring',{exact:true})).toHaveValue('standard');
+   }else await page.getByLabel('Starting Score').selectOption('701');
    await page.getByText('Start Match',{exact:true}).click();
    const hud=page.getByRole('region',{name:'DartLine mobile scoreboard'});
    await expect(hud).toBeVisible({timeout:30000});
@@ -122,7 +128,7 @@ for(const mode of ['normal','dark','rapid','noimpact','detail'] as const){
      await expect(panel).toHaveCount(0);
      console.log('STABLE_GUESS_UI_PASSED');
    }
-   for(let round=0;round<(mode==='normal'?4:mode==='dark'?2:2);round++){
+   for(let round=0;round<(mode==='normal'?4:cricketMode?3:2);round++){
      await expect(slots).toHaveText(['—','—','—']);
      for(const [index,name] of ['one','two','three'].entries()){
        const thrownAt=Date.now();
@@ -147,7 +153,7 @@ for(const mode of ['normal','dark','rapid','noimpact','detail'] as const){
        }
      }
      if(mode==='rapid')await expect.poll(async()=>(await slots.allTextContents()).filter(x=>x!=='—').length,{timeout:18000}).toBe(3);
-     await expect(hud.locator('.dartline-hud-round-label strong')).toHaveText('Visit: 140',{timeout:20000});
+     await expect(hud.locator('.dartline-hud-round-label strong')).toHaveText(cricketMode?'Visit: 3 of 3 darts':'Visit: 140',{timeout:20000});
      // A stationary occupied camera must not submit or change the three scores.
      const recorded=await slots.allTextContents();
      expect(recorded).toEqual(['S20','T20','T20']);
@@ -155,7 +161,7 @@ for(const mode of ['normal','dark','rapid','noimpact','detail'] as const){
      await expect(slots).toHaveText(recorded);
      await scene('empty');
      await expect(slots).toHaveText(['—','—','—'],{timeout:12000});
-     await expect(score).toHaveText(String(701-140*(round+1)));
+     if(!cricketMode)await expect(score).toHaveText(String(701-140*(round+1)));
      await expect(diagnostics).toContainText('empty reference true');
      console.log('REAL_MODEL_MOBILE_VISIT_PASSED',mode,round+1,recorded.join(','));
    }

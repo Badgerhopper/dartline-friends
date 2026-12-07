@@ -1,5 +1,6 @@
 import type { BoardTip } from '../../shared/vision/types';
 import { boardImpactRegion } from './physicalBoardImpact';
+import { scoreFromBoardCoords } from '../../shared/scoring';
 import { detectTemporalDart, localColorResidual, type TemporalFrame, type TemporalGuess } from './temporalDartEvidence';
 
 /**
@@ -491,15 +492,23 @@ export class DetailedArrivalRecovery {
     const base=this.accepted;
     if(!base)return null;
     const prior=this.tracks,next:typeof prior=[];
-    // Nearby/obscured candidates remain the responsibility of the dedicated
-    // close-tip/shaft paths; this path targets ordinary missed darts.
+    // Extend only this secondary path to close darts. Require distinct
+    // witnesses for ALL known tips plus genuine new high-resolution pixels.
+    // A lone displaced tip (jitter) cannot masquerade as a second dart.
+    const supported=(t:BoardTip)=>detailedTipEvidence(base.photo,photo,base.project(t),project(t));
+    const close=separateCloseTip(tips,known,t=>supported(t)?1:0);
     for(const t of tips){
+      const near=known.some(k=>Math.hypot(t.x-k.x,t.y-k.y)<22000);
       if(t.estimate||t.confidence<.45||!Number.isFinite(t.confidence)||
         boardImpactRegion(t.x,t.y)==='outside'||
         (boardImpactRegion(t.x,t.y)==='miss'&&t.confidence<.65)||
-        known.some(k=>Math.hypot(t.x-k.x,t.y-k.y)<22000))continue;
-      if(!detailedTipEvidence(base.photo,photo,base.project(t),project(t)))continue;
-      const old=prior.find(p=>now-p.at<=1800&&Math.hypot(p.tip.x-t.x,p.tip.y-t.y)<11000);
+        (near&&t!==close))continue;
+      if(!supported(t))continue;
+      // Close candidates must agree on the actual scoring bed, not just
+      // nearby coordinates across the bull or triple wire. This restriction
+      // applies only to the new close rescue, not ordinary recognition.
+      const old=prior.find(p=>now-p.at<=1800&&Math.hypot(p.tip.x-t.x,p.tip.y-t.y)<(near?5000:11000)&&
+        (!near||scoreFromBoardCoords(p.tip.x,p.tip.y).label===scoreFromBoardCoords(t.x,t.y).label));
       next.push({tip:t,at:now,since:old?.since??now,hits:(old?.hits??0)+1});
     }
     this.tracks=next;
