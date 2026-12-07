@@ -303,8 +303,8 @@ def verify(root: Path) -> None:
               (root/'src/server/scoring/session.ts').read_text(encoding='utf-8')
         ),
         'Release marker and visible version match': (
-            marker == 'dartline-v6.4.16-shared-undo-RC'
-            and 'DARTLINE v6.4.16 RC · NOT RELEASED' in hud
+            marker == 'dartline-v6.4.17-close-detail-parity-RC'
+            and 'DARTLINE v6.4.17 RC · NOT RELEASED' in hud
             and '<summary>Camera Diagnostics' in hud
             and 'No scorer trace received' in hud
             and 'Context ' in scorer
