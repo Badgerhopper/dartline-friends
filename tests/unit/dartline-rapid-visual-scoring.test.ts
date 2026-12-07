@@ -624,3 +624,37 @@ it('undo retains the acknowledged physical scene and rejects stale pending check
   expect(gate.allow('v',0,[tip(650000)],later,2300,true)).toBe(true);
   expect(gate.acknowledge('v',1)).toBe(later);
 });
+
+describe('detailed close-dart rescue on narrow scoring beds',()=>{
+  const S=512;
+  function fine():TemporalFrame{
+    const data=new Uint8Array(S*S*4);
+    for(let i=0;i<S*S;i++){data[4*i]=data[4*i+1]=data[4*i+2]=37;data[4*i+3]=255;}
+    return {width:S,height:S,data};
+  }
+  function stroke(photo:TemporalFrame,x:number,y:number){
+    for(let j=0;j<18;j++)for(let k=0;k<3;k++){
+      const i=4*((y+k)*S+x+j);
+      photo.data[i]=photo.data[i+1]=photo.data[i+2]=100;
+    }
+  }
+  for(const [name,y] of [['bull',510000],['triple',726000]] as const){
+    it(name+': scores a separately witnessed close point, not a displaced single tip',()=>{
+      const first=tip(500000,y),second={...tip(508000,y),confidence:.95};
+      const empty=fine(),one=fine(),two=fine(),low=board();
+      stroke(one,250,250);stroke(two,250,250);stroke(two,255,260);
+      const project=(p:BoardTip)=>[.5+(p.x-500000)/800000,.5];
+      const r=new DetailedArrivalRecovery();
+      r.observe('v',0,1000,{},empty,project,[],[],true);
+      r.notePending('v',0,one,project,low);
+      r.acknowledge('v',1,low);
+      // Old point by itself, or a single displaced interpretation, is not a new dart.
+      expect(r.observe('v',1,1500,{},two,project,[second],[first],false)).toBeNull();
+      expect(r.observe('v',1,1800,{},two,project,[second],[first],false)).toBeNull();
+      expect(r.observe('v',1,2100,{},two,project,[first,second],[first],false)).toBeNull();
+      expect(r.observe('v',1,2400,{},two,project,[first,second],[first],false)).toEqual(second);
+      r.notePending('v',1,two,project,low);r.acknowledge('v',2,low);
+      expect(r.observe('v',2,2700,{},two,project,[first,second],[first,second],false)).toBeNull();
+    });
+  }
+});
