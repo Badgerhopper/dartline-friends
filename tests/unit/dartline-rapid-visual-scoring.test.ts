@@ -625,7 +625,7 @@ it('undo retains the acknowledged physical scene and rejects stale pending check
   expect(gate.acknowledge('v',1)).toBe(later);
 });
 
-describe('detailed close-dart rescue on narrow scoring beds',()=>{
+describe('conservative detailed scoring on narrow scoring beds',()=>{
   const S=512;
   function fine():TemporalFrame{
     const data=new Uint8Array(S*S*4);
@@ -639,7 +639,7 @@ describe('detailed close-dart rescue on narrow scoring beds',()=>{
     }
   }
   for(const [name,y] of [['bull',510000],['triple',726000]] as const){
-    it(name+': scores a separately witnessed close point, not a displaced single tip',()=>{
+    it(name+': does not promote a nearby prediction through ordinary detailed recovery',()=>{
       const first=tip(500000,y),second={...tip(508000,y),confidence:.95};
       const empty=fine(),one=fine(),two=fine(),low=board();
       stroke(one,250,250);stroke(two,250,250);stroke(two,255,260);
@@ -652,9 +652,8 @@ describe('detailed close-dart rescue on narrow scoring beds',()=>{
       expect(r.observe('v',1,1500,{},two,project,[second],[first],false)).toBeNull();
       expect(r.observe('v',1,1800,{},two,project,[second],[first],false)).toBeNull();
       expect(r.observe('v',1,2100,{},two,project,[first,second],[first],false)).toBeNull();
-      expect(r.observe('v',1,2400,{},two,project,[first,second],[first],false)).toEqual(second);
-      r.notePending('v',1,two,project,low);r.acknowledge('v',2,low);
-      expect(r.observe('v',2,2700,{},two,project,[first,second],[first,second],false)).toBeNull();
+      expect(r.observe('v',1,2400,{},two,project,[first,second],[first],false)).toBeNull();
+      expect(r.observe('v',1,2700,{},two,project,[first,second],[first],false)).toBeNull();
     });
   }
 });
