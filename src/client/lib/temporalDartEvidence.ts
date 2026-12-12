@@ -99,9 +99,35 @@ export function localColorResidual(before:TemporalFrame,after:TemporalFrame,
       }
     if(!found){bin[i]=1;changed++;}
   }
-  let largest=0;
-  for(const part of components(bin,w,h))largest=Math.max(largest,part.length);
+  // Preserve exactly the existing 8-connected, MIN_COMPONENT-filtered
+  // result. Do not allocate arrays of all the pixels in every component
+  // just to find the size of the largest one. Most quiet frames have too
+  // few changed pixels to contain a qualifying component at all.
+  const largest=changed<MIN_COMPONENT?0:largestResidualComponent(bin,w,h,changed);
   return {bin,fraction:total?changed/total:1,largest};
+}
+
+/** The residual mask is immutable for callers; use a separate visited
+ * copy and a bounded integer work stack. Equivalent to components(...),
+ * including its 16-pixel floor, without retaining any component lists. */
+function largestResidualComponent(mask:Uint8Array,w:number,h:number,changed:number):number {
+  const remaining=mask.slice(),stack=new Int32Array(changed);
+  let largest=0;
+  for(let i=0;i<remaining.length;i++){
+    if(!remaining[i])continue;
+    let top=0,size=0;
+    remaining[i]=0;stack[top++]=i;
+    while(top){
+      const p=stack[--top],x=p%w,y=Math.floor(p/w);size++;
+      for(let yy=Math.max(0,y-1);yy<=Math.min(h-1,y+1);yy++)
+        for(let xx=Math.max(0,x-1);xx<=Math.min(w-1,x+1);xx++){
+          const k=yy*w+xx;
+          if(remaining[k]){remaining[k]=0;stack[top++]=k;}
+        }
+    }
+    largest=Math.max(largest,size);
+  }
+  return largest>=MIN_COMPONENT?largest:0;
 }
 
 /** Distinguish new colored flights from similar-luminance board segments,

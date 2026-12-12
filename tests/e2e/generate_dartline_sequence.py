@@ -63,3 +63,12 @@ lut=np.rint(lut).astype(np.uint8)
 for i in range(4):
     im=cv2.imread(str(root/f"dartline-sequence-{i}.jpg"))
     cv2.imwrite(str(root/f"dartline-dark-{i}.jpg"),cv2.LUT(im,lut),[cv2.IMWRITE_JPEG_QUALITY,97])
+
+# Controlled camera drift and compression replay: vary exposure/translation
+# independently at each throw. Still the SAME labelled photographed darts,
+# not an independent real-world accuracy dataset.
+for i,(dx,dy,gain,offset) in enumerate([(0,0,1.0,0),(3,-2,.94,5),(-2,3,1.04,-3),(2,1,.97,4)]):
+    im=cv2.imread(str(root/f"dartline-sequence-{i}.jpg"))
+    im=cv2.warpAffine(im,np.float32([[1,0,dx],[0,1,dy]]),(im.shape[1],im.shape[0]),borderMode=cv2.BORDER_REPLICATE)
+    im=np.clip(im.astype(np.float32)*gain+offset,0,255).astype(np.uint8)
+    cv2.imwrite(str(root/f"dartline-drift-{i}.jpg"),im,[cv2.IMWRITE_JPEG_QUALITY,82])

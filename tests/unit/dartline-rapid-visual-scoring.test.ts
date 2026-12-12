@@ -657,3 +657,39 @@ describe('conservative detailed scoring on narrow scoring beds',()=>{
     });
   }
 });
+
+describe('unresolved single-impact recovery against the accepted scene',()=>{
+  function stale(){
+    const gate=new DartArrivalPermit(),a=board(),first=board(),next=board();
+    const roi=new Uint8Array(W*W).fill(1);
+    shaft(first,50,70);shaft(next,140,160);
+    for(const [index,photo] of [a,first].entries()){
+      for(let i=0;i<8;i++)gate.observe('v',0,photo,index*8+i+1,1000+index*1000+i*100,roi);
+    }
+    return {gate,a,first,next};
+  }
+  it('rebinds a stale unmatched event to a distinct confirmed physical point',()=>{
+    const {gate,a,next}=stale(),t=tip(700000,650000),project=()=>[.57,.625];
+    expect(gate.bufferedCount).toBe(1);
+    expect(gate.recoverStaleSingleImpact('v',0,3000,a,next,[t],[],project)).toBeNull();
+    expect(gate.recoverStaleSingleImpact('v',0,5100,a,next,[t],[],project)).toEqual(t);
+    expect(gate.beforePhoto).toBe(a);
+    expect(gate.impactPhoto).toBe(next);
+    expect(gate.reserve('v',0,5100,t)).toBe(true);
+    expect(gate.recoverStaleSingleImpact('v',0,8000,a,next,[t],[],project)).toBeNull();
+  });
+  it('cannot invent a new dart from an unchanged board or replace a claimed event',()=>{
+    const {gate,a,first}=stale(),t=tip(700000,650000),project=()=>[.57,.625];
+    expect(gate.recoverStaleSingleImpact('v',0,5100,a,a,[t],[],project)).toBeNull();
+    expect(gate.recoverStaleSingleImpact('v',0,5100,a,first,[t],[],project)).toBeNull();
+  });
+  it('does not discard queued throws to rescue a later candidate',()=>{
+    const {gate,a,first,next}=stale(),roi=new Uint8Array(W*W).fill(1);
+    shaft(next,50,70);
+    for(let i=0;i<8;i++)gate.observe('v',0,next,17+i,3000+i*100,roi);
+    expect(gate.bufferedCount).toBe(2);
+    expect(gate.recoverStaleSingleImpact('v',0,6000,a,next,[tip(700000)],[],()=>[.57,.625])).toBeNull();
+    expect(gate.bufferedCount).toBe(2);
+    expect(gate.impactPhoto).toBe(first);
+  });
+});

@@ -1821,12 +1821,44 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
         ' | known '+acknowledgedTips.current.length+'/'+visitContext.current.dartsRecorded+
         ' | detail '+(detailCandidate?scoreFromBoardCoords(detailCandidate.x,detailCandidate.y).label:'none')+
         ' | model '+(modelCandidate?scoreFromBoardCoords(modelCandidate.x,modelCandidate.y).label:'none'));""")
+    # A stale isolated impact can retain a reference which no longer
+    # describes the confirmed newcomer. Keep queue order intact; use
+    # the acknowledged board and existing local foreground checks.
+    patch(scorer,
+      '      const tryDetail=()=>!estimated && !ctx.locked && detailCandidate &&',
+      """      const tryFresh=()=>!estimated && !ctx.locked && inverse && runtime?
+        arrivalPermit.current.recoverStaleSingleImpact(ctx.key,ctx.dartsRecorded,when,
+          sceneGate.current.acceptedPhoto,photo,tips,acknowledgedTips.current,
+          t=>boardToNormalized([t.x,t.y],inverse,sliderValueToLensK1(runtime.lensCalibration))):null;
+      const tryDetail=()=>!estimated && !ctx.locked && detailCandidate &&""")
+    patch(scorer,
+      """      if(!chosen){
+        chosen=tryDetail();
+        if(chosen)trace('Detailed model recovery: '+scoreFromBoardCoords(chosen.x,chosen.y).label);
+      }""",
+      """      if(!chosen){
+        chosen=tryFresh();
+        if(chosen)trace('Recovered stale impact: '+scoreFromBoardCoords(chosen.x,chosen.y).label);
+      }
+      if(!chosen){
+        chosen=tryDetail();
+        if(chosen)trace('Detailed model recovery: '+scoreFromBoardCoords(chosen.x,chosen.y).label);
+      }""")
+    patch(scorer,
+      '          const fallback=close??detailed??tryModel();',
+      '          const fresh=close||detailed?null:tryFresh();\n          const fallback=close??detailed??fresh??tryModel();')
+    patch(scorer,
+      "          if(detailed)trace('Detailed model recovery: '+scoreFromBoardCoords(chosen.x,chosen.y).label);",
+      "          if(fresh)trace('Recovered stale impact: '+scoreFromBoardCoords(chosen.x,chosen.y).label);\n          else if(detailed)trace('Detailed model recovery: '+scoreFromBoardCoords(chosen.x,chosen.y).label);")
+    patch(scorer,
+      "        ' | known '+acknowledgedTips.current.length+'/'+visitContext.current.dartsRecorded+",
+      "        ' | impact age '+Math.round(arrivalPermit.current.age(now))+'ms'+\n        ' | known '+acknowledgedTips.current.length+'/'+visitContext.current.dartsRecorded+")
     # Keep the visible release identifier synchronized with the build.
     for target in (scorer,hud):
         source=target.read_text(encoding='utf-8')
-        target.write_text(source.replace('v6.4.9','v6.4.18'),encoding='utf-8')
+        target.write_text(source.replace('v6.4.9','v6.4.19'),encoding='utf-8')
     (root/'src/client/public/dartline-build.txt').write_text(
-      'dartline-v6.4.18-stable-parity-RC\n',
+      'dartline-v6.4.19-bounded-impact-RC\n',
       encoding='utf-8')
     print('DartLine v6 DRAFT physical board-only MISS recognition enabled')
 
