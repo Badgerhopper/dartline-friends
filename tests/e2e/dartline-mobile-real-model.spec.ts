@@ -13,9 +13,14 @@ const normalScenes={
   three:fileURLToPath(new URL('../media/dartline-sequence-3.jpg',import.meta.url)),
 };
 test.setTimeout(240_000);
-for(const mode of ['normal','dark','rapid','noimpact','detail','cricket','cricket-dark'] as const){
+for(const mode of ['normal','dark','rapid','noimpact','detail','cricket','cricket-dark','drift'] as const){
  const cricketMode=mode==='cricket'||mode==='cricket-dark';
- const scenes=mode!=='dark'&&mode!=='cricket-dark'?normalScenes:{
+ const scenes=mode==='drift'?{
+  empty:fileURLToPath(new URL('../media/dartline-drift-0.jpg',import.meta.url)),
+  one:fileURLToPath(new URL('../media/dartline-drift-1.jpg',import.meta.url)),
+  two:fileURLToPath(new URL('../media/dartline-drift-2.jpg',import.meta.url)),
+  three:fileURLToPath(new URL('../media/dartline-drift-3.jpg',import.meta.url)),
+ }:mode!=='dark'&&mode!=='cricket-dark'?normalScenes:{
   empty:fileURLToPath(new URL('../media/dartline-dark-0.jpg',import.meta.url)),
   one:fileURLToPath(new URL('../media/dartline-dark-1.jpg',import.meta.url)),
   two:fileURLToPath(new URL('../media/dartline-dark-2.jpg',import.meta.url)),
