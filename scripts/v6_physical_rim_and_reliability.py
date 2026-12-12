@@ -1809,12 +1809,24 @@ import {BOARD_CENTER,BOARD_MAX,boardRadii} from '../../shared/boardGeometry';"""
     source=source.replace("'HUD v6.4.9 | local turn '+ownsVisit",
       "'HUD v6.4.9 | game '+match.settings.mode+' | local turn '+ownsVisit")
     hud.write_text(source,encoding='utf-8')
+    # Diagnostics only: distinguish model output from score admission
+    # without extra inference or pixel analysis.
+    patch(scorer,
+      """      trace('Candidates: '+current.map(t=>scoreFromBoardCoords(t.x,t.y).label+
+        '@'+t.confidence.toFixed(2)+(acknowledgedTips.current.some(k=>
+        Math.hypot(k.x-t.x,k.y-t.y)<14500)?' old':' new')).join(', '));""",
+      """      trace('Candidates: '+current.map(t=>scoreFromBoardCoords(t.x,t.y).label+
+        '@'+t.confidence.toFixed(2)+(acknowledgedTips.current.some(k=>
+        Math.hypot(k.x-t.x,k.y-t.y)<14500)?' old':' new')).join(', ') +
+        ' | known '+acknowledgedTips.current.length+'/'+visitContext.current.dartsRecorded+
+        ' | detail '+(detailCandidate?scoreFromBoardCoords(detailCandidate.x,detailCandidate.y).label:'none')+
+        ' | model '+(modelCandidate?scoreFromBoardCoords(modelCandidate.x,modelCandidate.y).label:'none'));""")
     # Keep the visible release identifier synchronized with the build.
     for target in (scorer,hud):
         source=target.read_text(encoding='utf-8')
-        target.write_text(source.replace('v6.4.9','v6.4.17'),encoding='utf-8')
+        target.write_text(source.replace('v6.4.9','v6.4.18'),encoding='utf-8')
     (root/'src/client/public/dartline-build.txt').write_text(
-      'dartline-v6.4.17-close-detail-parity-RC\n',
+      'dartline-v6.4.18-stable-parity-RC\n',
       encoding='utf-8')
     print('DartLine v6 DRAFT physical board-only MISS recognition enabled')
 
