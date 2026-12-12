@@ -685,6 +685,27 @@ export class DartArrivalPermit {
     this.before=before;this.eventPhoto=photo;this.permitAt=now;this.persistent=true;this.queuedHead=false;
     return true;
   }
+  /** An unmatched, stale SINGLE impact must not monopolize the slot.
+   * Rebind it only to an independently confirmed, distinct point backed
+   * by new foreground against the SERVER-ACKNOWLEDGED scene. Never drop
+   * an actual queued throw, a claimed score or an ongoing motion burst. */
+  recoverStaleSingleImpact(key:string,count:number,now:number,accepted:TemporalFrame|null,
+    photo:TemporalFrame|null,tips:readonly BoardTip[],known:readonly {x:number;y:number}[],
+    project:(tip:BoardTip)=>readonly number[]|null):BoardTip|null {
+    this.acknowledge(key,count);
+    if(!key||count<0||count>=3||known.length!==count||!accepted||!photo||
+       !this.permitAt||now-this.permitAt<2400||this.claimed||this.began||
+       this.queuedHead||this.queued.length||now<this.blockedUntil)return null;
+    const support=arrivalTipSupport(accepted,photo,project);
+    const chosen=this.choose(tips,known,support,t=>!t.estimate&&t.confidence>=.65&&
+      boardImpactRegion(t.x,t.y)!=='outside'&&
+      (boardImpactRegion(t.x,t.y)!=='miss'||t.confidence>=.85)&&
+      support(t)>=.65&&localTipArrival(accepted,photo,[t],known,project,.65));
+    if(!chosen)return null;
+    this.before=accepted;this.eventPhoto=photo;this.permitAt=now;
+    this.persistent=true;this.queuedHead=false;this.recovery=null;
+    return chosen;
+  }
   /** Called only after normal scoring failed to choose/recover a tip.
    * Independent model confirmation, extra cardinality, one-to-one old
    * matches and actual changed pixels are all mandatory. */
